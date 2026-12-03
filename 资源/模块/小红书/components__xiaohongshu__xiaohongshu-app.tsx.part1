@@ -1,0 +1,1830 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type TouchEvent, type UIEvent, type WheelEvent } from "react";
+import { appNowISO } from "@/lib/app-clock";
+import { ShareFat } from "@phosphor-icons/react";
+import {
+  AtSign,
+  Bell,
+  Bookmark,
+  ChevronDown,
+  ChevronLeft,
+  Heart,
+  Home,
+  ImagePlus,
+  Loader2,
+  MapPin,
+  MessageCircle,
+  MoreHorizontal,
+  Plus,
+  RotateCw,
+  Search,
+  Send,
+  Smile,
+  Sparkles,
+  Trash2,
+  UserRound,
+} from "lucide-react";
+
+import { getChatImageFromIndexedDB, saveChatImageToIndexedDB } from "@/lib/chat-asset-storage";
+import { loadCharacters } from "@/lib/character-storage";
+import type { Character } from "@/lib/character-types";
+import { incrementEventCounter } from "@/lib/memory-storage";
+import { maybeRunSummarization } from "@/lib/memory-summarizer";
+import { resolveUserIdentity } from "@/lib/settings-storage";
+import { Toggle } from "@/components/ui/form";
+import { CheckPhoneBilingualText } from "@/components/checkphone/checkphone-bilingual-text";
+import { normalizeBilingualTextInput, splitBilingualText } from "@/lib/bilingual-text";
+import { DEFAULT_XIAOHONGSHU_BILINGUAL_PROMPT } from "@/lib/bilingual-prompt-defaults";
+import {
+  applyCharacterActivityComment,
+  applyCharacterCommentReply,
+  applyCharacterMentionReply,
+  applyCharacterReaction,
+  applyNpcCommentReply,
+  applyNpcMoreComments,
+  applyNpcReaction,
+  generateXiaohongshuCharacterActivity,
+  generateXiaohongshuCharacterMentionReply,
+  generateXiaohongshuCharacterReplyToUserComment,
+  generateXiaohongshuCharacterReactionToUserPost,
+  generateXiaohongshuNpcFeed,
+  generateXiaohongshuNpcDmReply,
+  generateXiaohongshuNpcMoreComments,
+  generateXiaohongshuNpcReplyToUserComment,
+  generateXiaohongshuNpcReactionForUserPost,
+  XiaohongshuGenerationError,
+} from "@/lib/xiaohongshu-engine";
+import {
+  createUserXiaohongshuNote,
+  loadXiaohongshuState,
+  makeXiaohongshuNpcId,
+  makeXiaohongshuComment,
+  makeXiaohongshuNotification,
+  saveXiaohongshuState,
+} from "@/lib/xiaohongshu-storage";
+import {
+  deleteXiaohongshuProjectionEventForComment,
+  deleteXiaohongshuProjectionEventsForNote,
+  recordXiaohongshuCommentEvent,
+  recordXiaohongshuFollowUserEvent,
+  recordXiaohongshuPostEvent,
+  recordXiaohongshuReplyEvent,
+} from "@/lib/xiaohongshu-memory";
+import { resolveCharacterXiaohongshuDisplayName } from "@/lib/xiaohongshu-character-profile";
+import type { ChatSharePayload } from "@/lib/chat-share";
+import { CheckPhoneDebugErrorCard } from "@/components/checkphone/checkphone-debug-error-card";
+import {
+  DEFAULT_XIAOHONGSHU_SETTINGS,
+  type ParsedXiaohongshuCharacterActivity,
+  type XiaohongshuAccount,
+  type XiaohongshuAuthorType,
+  type XiaohongshuComment,
+  type XiaohongshuNote,
+  type XiaohongshuNotification,
+  type XiaohongshuState,
+  type XiaohongshuTabId,
+  type XiaohongshuUserPostInput,
+} from "@/lib/xiaohongshu-types";
+
+type XiaohongshuAppProps = {
+  onClose: (isBusy?: boolean) => void;
+  onNotice?: (message: string) => void;
+  visible?: boolean;
+  onIdle?: () => void;
+  onBusyChange?: (isBusy: boolean) => void;
+};
+
+type BusyState = "idle" | "npc-feed" | "character-activity" | "publish" | "npc-reaction" | "character-reaction" | "comment-reply" | "mention-reply" | "more-comments" | "dm-reply";
+type XiaohongshuProfileTab = "notes" | "comments" | "saved" | "liked";
+type XiaohongshuMessagePanel = "engagement" | "follow" | "comment";
+type XiaohongshuHomeFeedTab = "follow" | "discover" | "video";
+type XiaohongshuNoteCardVariant = "compact" | "regular" | "tall";
+type XiaohongshuDmThread = {
+  id: string;
+  actorName: string;
+  notifications: XiaohongshuNotification[];
+  latest: XiaohongshuNotification;
+  unreadCount: number;
+};
+type PendingDeleteTarget =
+  | { type: "note"; noteId: string; title: string }
+  | { type: "comment"; comment: XiaohongshuComment; noteTitle: string };
+type PendingFeedAction = "refresh" | "clear";
+
+const TABS: Array<{ id: XiaohongshuTabId; label: string; icon: typeof Home }> = [
+  { id: "home", label: "首页", icon: Home },
+  { id: "video", label: "附近", icon: MapPin },
+  { id: "publish", label: "发布", icon: Plus },
+  { id: "messages", label: "消息", icon: Bell },
+  { id: "profile", label: "我的", icon: UserRound },
+];
+
+const PROFILE_TABS: Array<{ id: XiaohongshuProfileTab; label: string }> = [
+  { id: "notes", label: "笔记" },
+  { id: "comments", label: "评论" },
+  { id: "saved", label: "收藏" },
+  { id: "liked", label: "赞过" },
+];
+
+const HOME_FEED_TABS: Array<{ id: XiaohongshuHomeFeedTab; label: string }> = [
+  { id: "follow", label: "关注" },
+  { id: "discover", label: "发现" },
+  { id: "video", label: "视频" },
+];
+
+const DEFAULT_XHS_AVATARS = [
+  "/xiaohongshu/avatars/default-01.png",
+  "/xiaohongshu/avatars/default-02.png",
+  "/xiaohongshu/avatars/default-03.png",
+  "/xiaohongshu/avatars/default-04.png",
+  "/xiaohongshu/avatars/default-05.png",
+  "/xiaohongshu/avatars/default-06.png",
+];
+
+const XHS_DM_EMOJIS = ["😊", "😂", "🥺", "😭", "😳", "👍", "❤️", "✨", "🌸", "🍵", "🥰", "🤔", "😎", "🙌", "💌", "🫶"];
+
+const XHS_MAX_IMAGE_HEIGHT_RATIO = 4 / 3;
+const XHS_TEXT_IMAGE_HEIGHT_RATIO = 1.18;
+const XHS_VIDEO_IMAGE_HEIGHT_RATIO = XHS_TEXT_IMAGE_HEIGHT_RATIO;
+const DEFAULT_XHS_IMAGE_FRAME_STYLE: CSSProperties = { aspectRatio: `1 / ${XHS_MAX_IMAGE_HEIGHT_RATIO}` };
+const TEXT_XHS_IMAGE_FRAME_STYLE: CSSProperties = { aspectRatio: `1 / ${XHS_TEXT_IMAGE_HEIGHT_RATIO}` };
+const VIDEO_XHS_IMAGE_FRAME_STYLE: CSSProperties = { aspectRatio: `1 / ${XHS_VIDEO_IMAGE_HEIGHT_RATIO}` };
+const ICON_XHS_IMAGE_FRAME_STYLES: Record<XiaohongshuNoteCardVariant, CSSProperties> = {
+  compact: { aspectRatio: "1 / 0.9" },
+  regular: { aspectRatio: `1 / ${XHS_TEXT_IMAGE_HEIGHT_RATIO}` },
+  tall: { aspectRatio: `1 / ${XHS_MAX_IMAGE_HEIGHT_RATIO}` },
+};
+
+function formatCount(value: number): string {
+  if (value >= 10000) return `${(value / 10000).toFixed(value >= 100000 ? 0 : 1)}万`;
+  if (value >= 1000) return `${(value / 1000).toFixed(value >= 10000 ? 0 : 1)}k`;
+  return String(Math.max(0, Math.round(value)));
+}
+
+function formatBadgeCount(value: number): string {
+  if (value > 99) return "99+";
+  return String(Math.max(0, Math.round(value)));
+}
+
+function parseCompactCountLabel(value: string): number {
+  const normalized = value.trim().replace(/[,，\s]/g, "");
+  const match = /^(\d+(?:\.\d+)?)([kKwW万千])?$/.exec(normalized);
+  if (!match) return 1;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount)) return 1;
+  const unit = match[2];
+  if (unit === "w" || unit === "W" || unit === "万") return Math.max(1, Math.round(amount * 10000));
+  if (unit === "k" || unit === "K" || unit === "千") return Math.max(1, Math.round(amount * 1000));
+  return Math.max(1, Math.round(amount));
+}
+
+function parseNotificationCountFromText(text: string): number {
+  const match = text.match(/等\s*([0-9][\d.,，]*(?:\.\d+)?\s*(?:[kKwW万千])?)\s*人/);
+  return match ? parseCompactCountLabel(match[1]) : 1;
+}
+
+function formatTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const diffMinutes = Math.max(1, Math.round((Date.now() - date.getTime()) / 60000));
+  if (diffMinutes < 60) return `${diffMinutes}分钟前`;
+  if (diffMinutes < 1440) return `${Math.round(diffMinutes / 60)}小时前`;
+  return `${Math.round(diffMinutes / 1440)}天前`;
+}
+
+function splitColumns<T>(items: T[]): [T[], T[]] {
+  const left: T[] = [];
+  const right: T[] = [];
+  items.forEach((item, index) => {
+    if (index % 2 === 0) left.push(item);
+    else right.push(item);
+  });
+  return [left, right];
+}
+
+function addId(list: string[], id: string): string[] {
+  return list.includes(id) ? list : [id, ...list];
+}
+
+function removeId(list: string[], id: string): string[] {
+  return list.filter(item => item !== id);
+}
+
+function accountKey(account: Pick<XiaohongshuAccount, "type" | "id">): string {
+  return `${account.type}:${account.id}`;
+}
+
+function noteAuthorKey(note: XiaohongshuNote): string {
+  if (note.source === "user") return "";
+  const id = note.authorId || (note.source === "npc" ? makeXiaohongshuNpcId(note.authorName) : note.source);
+  return accountKey({ type: note.source, id });
+}
+
+function dedupeAccounts(accounts: XiaohongshuAccount[]): XiaohongshuAccount[] {
+  const seen = new Set<string>();
+  return accounts.filter((account) => {
+    const key = accountKey(account);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function makeNpcAccount(name: string): XiaohongshuAccount {
+  return {
+    type: "npc",
+    id: makeXiaohongshuNpcId(name),
+    name,
+    followedAt: appNowISO(),
+  };
+}
+
+function hashString(value: string): number {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
+  }
+  return hash;
+}
+
+function pickDefaultAvatar(seed: string): string {
+  return DEFAULT_XHS_AVATARS[hashString(seed || "npc") % DEFAULT_XHS_AVATARS.length];
+}
+
+function XhsAvatar({ className, src, name }: { className: string; src?: string | null; name: string }) {
+  const isDefaultAvatar = Boolean(src?.startsWith("/xiaohongshu/avatars/"));
+  return (
+    <div className={`${className}${isDefaultAvatar ? " xhs-default-avatar" : ""}`}>
+      {src ? <img src={src} alt="" /> : <span>{(name || "?").slice(0, 1)}</span>}
+    </div>
+  );
+}
+
+function XhsDislikeIcon() {
+  return (
+    <svg className="xhs-comment-dislike-icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9.2" />
+      <path d="M8.3 9.7h1.9" />
+      <path d="M13.8 9.7h1.9" />
+      <path d="M8.9 15.5c1.7-.85 4.5-.85 6.2 0" />
+    </svg>
+  );
+}
+
+function getImageFrameStyle(width?: number, height?: number): CSSProperties {
+  if (!width || !height || width <= 0 || height <= 0) return DEFAULT_XHS_IMAGE_FRAME_STYLE;
+  const heightRatio = Math.min(height / width, XHS_MAX_IMAGE_HEIGHT_RATIO);
+  return { aspectRatio: `1 / ${heightRatio.toFixed(4)}` };
+}
+
+function getXhsPlainText(text: string): string {
+  const normalized = normalizeBilingualTextInput(text);
+  return splitBilingualText(normalized)?.original ?? normalized;
+}
+
+function getNoteCardVariant(note: Pick<XiaohongshuNote, "body" | "title">): XiaohongshuNoteCardVariant {
+  const textLength = getXhsPlainText(note.body).length + getXhsPlainText(note.title).length;
+  if (textLength > 95) return "tall";
+  if (textLength > 54) return "regular";
+  return "compact";
+}
+
+function getIconImageFrameStyle(note: Pick<XiaohongshuNote, "body" | "title">): CSSProperties {
+  return ICON_XHS_IMAGE_FRAME_STYLES[getNoteCardVariant(note)];
+}
+
+function noteHasUserComment(note: XiaohongshuNote): boolean {
+  return note.comments.some(comment => comment.authorType === "user");
+}
+
+function findAddedCharacterComment(before: XiaohongshuNote, after: XiaohongshuNote, character: Character): XiaohongshuComment | null {
+  const beforeIds = new Set(before.comments.map(comment => comment.id));
+  return after.comments.find(comment =>
+    !beforeIds.has(comment.id)
+    && comment.authorType === "character"
+    && comment.authorId === character.id
+  ) ?? null;
+}
+
+function XiaohongshuOverviewGlyph({ type }: { type: "heart" | "user" | "chat" | "bookmark" }) {
+  if (type === "heart") {
+    return (
+      <svg className="cp-xhs-overview-glyph" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 21.2c-.35 0-.7-.13-.98-.39C4.88 15.28 2 12.67 2 8.72 2 5.58 4.47 3.1 7.58 3.1c1.75 0 3.43.82 4.42 2.11.99-1.29 2.67-2.11 4.42-2.11C19.53 3.1 22 5.58 22 8.72c0 3.95-2.88 6.56-9.02 12.09-.28.26-.63.39-.98.39Z" />
+      </svg>
+    );
+  }
+  if (type === "bookmark") {
+    return (
+      <svg className="cp-xhs-overview-glyph" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6.35 4.55c0-1.1.9-2 2-2h7.3c1.1 0 2 .9 2 2v16.1c0 .7-.8 1.1-1.36.68L12 18.1l-4.29 3.23a.82.82 0 0 1-1.36-.68V4.55Z" />
+      </svg>
+    );
+  }
+  if (type === "user") {
+    return (
+      <svg className="cp-xhs-overview-glyph" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 11.2a4.55 4.55 0 1 0 0-9.1 4.55 4.55 0 0 0 0 9.1ZM4.15 21.06c0-4.13 3.52-7.48 7.85-7.48s7.85 3.35 7.85 7.48c0 .54-.39.99-.92 1.07-2.12.31-4.43.47-6.93.47s-4.81-.16-6.93-.47a1.08 1.08 0 0 1-.92-1.07Z" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="cp-xhs-overview-glyph" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3.15c5.54 0 10 3.82 10 8.55s-4.46 8.55-10 8.55c-1.11 0-2.18-.15-3.18-.44l-3.54 1.56a.75.75 0 0 1-1.02-.88l.9-3.3C3.22 15.69 2 13.56 2 11.7c0-4.73 4.46-8.55 10-8.55Z" />
+      <circle cx="8.8" cy="11.45" r="1.18" fill="white" />
+      <circle cx="15.2" cy="11.45" r="1.18" fill="white" />
+    </svg>
+  );
+}
+
+function getGenderClassName(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return "xhs-profile-gender xhs-profile-gender--female";
+  if (normalized.includes("女") || normalized.includes("♀") || normalized.includes("female")) {
+    return "xhs-profile-gender xhs-profile-gender--female";
+  }
+  if (normalized.includes("男") || normalized.includes("♂") || normalized.includes("male")) {
+    return "xhs-profile-gender xhs-profile-gender--male";
+  }
+  return "xhs-profile-gender";
+}
+
+function isCharacterXiaohongshuAuthor(authorName: string, character: Character, displayName: string): boolean {
+  const normalized = authorName.trim();
+  if (!normalized) return false;
+  return [displayName.trim(), character.name.trim()].filter(Boolean).includes(normalized);
+}
+
+function createCharacterPost(character: Character, activity: ParsedXiaohongshuCharacterActivity): XiaohongshuNote | null {
+  if (!activity.post) return null;
+  const now = appNowISO();
+  const displayName = resolveCharacterXiaohongshuDisplayName(character);
+  const noteId = `xhs_char_note_${character.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const comments = activity.post.comments
+    .filter(comment => comment.text)
+    .map((comment, index) => {
+      const parsedReplyIndex = /^.*_comment_(\d+)$/.exec(comment.replyToCommentId || "")?.[1];
+      const isCharacterAuthor = isCharacterXiaohongshuAuthor(comment.authorName, character, displayName);
+      return {
+        ...makeXiaohongshuComment({
+          noteId,
+          authorType: isCharacterAuthor ? "character" : "npc",
+          authorId: isCharacterAuthor ? character.id : makeXiaohongshuNpcId(comment.authorName),
+          authorName: isCharacterAuthor ? displayName : comment.authorName,
+          text: comment.text,
+          replyTo: comment.replyTo,
+          replyToCommentId: parsedReplyIndex ? `${noteId}_comment_${Number(parsedReplyIndex)}` : comment.replyToCommentId,
+        }),
+        id: `${noteId}_comment_${index + 1}`,
+      };
+    });
+  return {
+    id: noteId,
+    type: activity.post.type,
+    source: "character",
+    authorId: character.id,
+    authorName: displayName,
+    title: activity.post.title || activity.post.body.slice(0, 24) || "新的笔记",
+    body: activity.post.body,
+    videoDescription: activity.post.videoDescription,
+    coverIcon: activity.post.coverIcon || (activity.post.type === "video" ? "▶" : "✦"),
+    tone: "blush",
+    tags: activity.post.tags,
+    likeCount: activity.post.likeCount,
+    saveCount: activity.post.saveCount,
+    commentCount: activity.post.commentCount,
+    liked: false,
+    saved: false,
+    recentLikeNames: activity.post.recentLikeNames,
+    recentSaveNames: activity.post.recentSaveNames,
+    comments,
+    imageDescription: activity.post.type === "post" ? activity.post.imageDescription : undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function NoteImage({
+  note,
+  imageMap,
+  hideTextImageDescription = false,
+  collapseBilingualTranslation,
+}: {
+  note: XiaohongshuNote;
+  imageMap: Record<string, string>;
+  hideTextImageDescription?: boolean;
+  collapseBilingualTranslation: boolean;
+}) {
+  if (note.type === "video") {
+    return (
+      <div className={`cp-xhs-cover cp-xhs-cover--video cp-xhs-cover--${note.tone}`} style={VIDEO_XHS_IMAGE_FRAME_STYLE}>
+        {note.imageAssetId && imageMap[note.imageAssetId] ? (
+          <img src={imageMap[note.imageAssetId]} alt="" className="xhs-video-real-image" />
+        ) : (
+          <span>
+            {note.videoDescription || note.imageDescription ? (
+              <CheckPhoneBilingualText
+                text={note.videoDescription || note.imageDescription || ""}
+                tone="light"
+                collapseBilingualTranslation={collapseBilingualTranslation}
+              />
+            ) : note.coverIcon}
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (note.imageAssetId && imageMap[note.imageAssetId]) {
+    return (
+      <div className="xhs-note-real-image-frame" style={getImageFrameStyle(note.imageWidth, note.imageHeight)}>
+        <img src={imageMap[note.imageAssetId]} alt="" className="xhs-note-real-image" />
+      </div>
+    );
+  }
+  if (note.imageDescription?.trim() && !hideTextImageDescription) {
+    return (
+      <div className={`cp-xhs-cover cp-xhs-cover--${note.tone} xhs-note-text-image`} style={TEXT_XHS_IMAGE_FRAME_STYLE}>
+        <span>
+          <CheckPhoneBilingualText
+            text={note.imageDescription}
+            tone="xiaohongshu"
+            collapseBilingualTranslation={collapseBilingualTranslation}
+          />
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className={`cp-xhs-cover cp-xhs-cover--${note.tone}`} style={getIconImageFrameStyle(note)}>
+      <span className="cp-xhs-cover-icon">{note.coverIcon}</span>
+    </div>
+  );
+}
+
+function NoteCard({
+  note,
+  imageMap,
+  avatarSrc,
+  onOpen,
+  hideTextImageDescription,
+  collapseBilingualTranslation,
+}: {
+  note: XiaohongshuNote;
+  imageMap: Record<string, string>;
+  avatarSrc: string;
+  onOpen: () => void;
+  hideTextImageDescription?: boolean;
+  collapseBilingualTranslation: boolean;
+}) {
+  const variant = getNoteCardVariant(note);
+  return (
+    <button type="button" className={`cp-xhs-note-card cp-xhs-note-card--${variant}`} onClick={onOpen}>
+      <NoteImage
+        note={note}
+        imageMap={imageMap}
+        hideTextImageDescription={hideTextImageDescription}
+        collapseBilingualTranslation={collapseBilingualTranslation}
+      />
+      <div className="cp-xhs-note-body">
+        <strong>
+          <CheckPhoneBilingualText
+            text={note.title}
+            tone="xiaohongshu"
+            collapseBilingualTranslation={collapseBilingualTranslation}
+          />
+        </strong>
+        <p>
+          <CheckPhoneBilingualText
+            text={note.body}
+            tone="xiaohongshu"
+            collapseBilingualTranslation={collapseBilingualTranslation}
+          />
+        </p>
+        <div className="cp-xhs-note-foot">
+          <div className="cp-xhs-note-author">
+            <XhsAvatar className="cp-xhs-note-author-avatar" src={avatarSrc} name={note.authorName} />
+            <span>{note.authorName}</span>
+          </div>
+          <em className={note.liked ? "is-liked" : ""}>
+            <Heart size={12} strokeWidth={2.4} fill={note.liked ? "currentColor" : "none"} />
+            {formatCount(note.likeCount)}
+          </em>
+        </div>
+      </div>
+    </button>
+  );
+}
+
+function orderCommentsForDisplay(comments: XiaohongshuComment[]): XiaohongshuComment[] {
+  const byId = new Map(comments.map(comment => [comment.id, comment]));
+  const indexById = new Map(comments.map((comment, index) => [comment.id, index]));
+  const childrenByParent = new Map<string, XiaohongshuComment[]>();
+  const childIds = new Set<string>();
+
+  function wouldCreateCycle(commentId: string, parentId: string) {
+    const seen = new Set<string>([commentId]);
+    let currentId = parentId;
+    while (currentId) {
+      if (seen.has(currentId)) return true;
+      seen.add(currentId);
+      currentId = byId.get(currentId)?.replyToCommentId || "";
+    }
+    return false;
+  }
+
+  comments.forEach((comment) => {
+    const parentId = comment.replyToCommentId;
+    if (!parentId || !byId.has(parentId) || wouldCreateCycle(comment.id, parentId)) return;
+    childIds.add(comment.id);
+    const children = childrenByParent.get(parentId) ?? [];
+    children.push(comment);
+    childrenByParent.set(parentId, children);
+  });
+
+  // 小红书式二级平铺：每条顶级评论下，把它的全部后代（回复、回复的回复…）
+  // 平铺成一层，统一按添加顺序排——避免线程式 DFS 里"回复的回复"插队到
+  // 更早的同级回复前面。
+  const ordered: XiaohongshuComment[] = [];
+  const visited = new Set<string>();
+
+  function collectDescendants(id: string, acc: XiaohongshuComment[]) {
+    for (const child of childrenByParent.get(id) ?? []) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      acc.push(child);
+      collectDescendants(child.id, acc);
+    }
+  }
+
+  for (const comment of comments) {
+    if (childIds.has(comment.id) || visited.has(comment.id)) continue;
+    visited.add(comment.id);
+    ordered.push(comment);
+    const descendants: XiaohongshuComment[] = [];
+    collectDescendants(comment.id, descendants);
+    descendants.sort((a, b) => (indexById.get(a.id) ?? 0) - (indexById.get(b.id) ?? 0));
+    ordered.push(...descendants);
+  }
+
+  // 兜底：循环引用等漏网的评论追加在末尾
+  for (const comment of comments) {
+    if (!visited.has(comment.id)) {
+      visited.add(comment.id);
+      ordered.push(comment);
+    }
+  }
+  return ordered;
+}
+
+function collectCommentThreadIds(comments: XiaohongshuComment[], rootId: string): Set<string> {
+  const ids = new Set<string>([rootId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    comments.forEach((comment) => {
+      if (comment.replyToCommentId && ids.has(comment.replyToCommentId) && !ids.has(comment.id)) {
+        ids.add(comment.id);
+        changed = true;
+      }
+    });
+  }
+  return ids;
+}
+
+function CommentList({
+  comments,
+  getAvatar,
+  onReply,
+  onDeleteComment,
+  onVoteComment,
+  collapseBilingualTranslation,
+}: {
+  comments: XiaohongshuComment[];
+  getAvatar: (comment: XiaohongshuComment) => string;
+  onReply: (comment: XiaohongshuComment) => void;
+  onDeleteComment: (comment: XiaohongshuComment) => void;
+  onVoteComment: (comment: XiaohongshuComment, vote: "like" | "dislike") => void;
+  collapseBilingualTranslation: boolean;
+}) {
+  if (comments.length === 0) return <div className="cp-xhs-mini-empty">还没有评论</div>;
+  const orderedComments = orderCommentsForDisplay(comments);
+  return (
+    <>
+      {orderedComments.map((comment) => {
+        const parentComment = comment.replyToCommentId
+          ? comments.find(item => item.id === comment.replyToCommentId)
+          : null;
+        const targetName = parentComment?.authorName ?? (!comment.replyToCommentId ? comment.replyTo : undefined);
+        const depth = parentComment || (!comment.replyToCommentId && comment.replyTo) ? 1 : 0;
+        return (
+          <div key={comment.id} className={`cp-xhs-comment-card cp-xhs-comment-card--depth-${depth}`}>
+            <XhsAvatar className="cp-xhs-comment-avatar" src={getAvatar(comment)} name={comment.authorName} />
+            <div className="cp-xhs-comment-content">
+              <strong>
+                {comment.authorName}
+                {targetName ? <><span className="cp-xhs-comment-reply-label">回复</span>{targetName}</> : null}
+              </strong>
+              <p>
+                <CheckPhoneBilingualText
+                  text={comment.text}
+                  tone="xiaohongshu"
+                  variant="inline"
+                  collapseBilingualTranslation={collapseBilingualTranslation}
+                />
+              </p>
+              <div className="xhs-comment-actions">
+                <div className="xhs-comment-text-actions">
+                  <time className="xhs-comment-time" dateTime={comment.createdAt}>{formatTime(comment.createdAt)}</time>
+                  <button type="button" onClick={() => onReply(comment)}>回复</button>
+                  <button type="button" onClick={() => onDeleteComment(comment)}>删除</button>
+                </div>
+                <div className="xhs-comment-vote-actions">
+                  <button
+                    type="button"
+                    className={`xhs-comment-vote-btn ${comment.liked ? "is-active" : ""}`}
+                    onClick={() => onVoteComment(comment, "like")}
+                    aria-label="点赞评论"
+                  >
+                    <Heart size={20} strokeWidth={2.15} fill={comment.liked ? "currentColor" : "none"} />
+                    {comment.likeCount > 0 ? <span>{formatCount(comment.likeCount)}</span> : null}
+                  </button>
+                  <button
+                    type="button"
+                    className={`xhs-comment-vote-btn ${comment.disliked ? "is-active is-disliked" : ""}`}
+                    onClick={() => onVoteComment(comment, "dislike")}
+                    aria-label="点踩评论"
+                  >
+                    <XhsDislikeIcon />
+                    {comment.dislikeCount > 0 ? <span>{formatCount(comment.dislikeCount)}</span> : null}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function XiaohongshuApp({ onClose, onNotice, visible = true, onIdle, onBusyChange }: XiaohongshuAppProps) {
+  const [state, setState] = useState<XiaohongshuState>(() => loadXiaohongshuState());
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [selectedTab, setSelectedTab] = useState<XiaohongshuTabId>("home");
+  const [homeFeedTab, setHomeFeedTab] = useState<XiaohongshuHomeFeedTab>("discover");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<BusyState>("idle");
+  const [error, setError] = useState("");
+  const [debugErrorTitle, setDebugErrorTitle] = useState("暂时无法完成小红书操作。");
+  const [debugRawOutput, setDebugRawOutput] = useState("");
+  const [debugParseError, setDebugParseError] = useState("");
+  const [imageMap, setImageMap] = useState<Record<string, string>>({});
+  const [profileTopbarVisible, setProfileTopbarVisible] = useState(false);
+  const [profileTab, setProfileTab] = useState<XiaohongshuProfileTab>("notes");
+  const [commentDraft, setCommentDraft] = useState("");
+  const [replyTarget, setReplyTarget] = useState<XiaohongshuComment | null>(null);
+  const [commentComposerFocused, setCommentComposerFocused] = useState(false);
+  const [videoCommentsOpen, setVideoCommentsOpen] = useState(false);
+  const videoSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const videoLastWheelAtRef = useRef(0);
+  const videoSettleTimerRef = useRef<number | null>(null);
+  const [videoDragOffset, setVideoDragOffset] = useState(0);
+  const [videoDragSettling, setVideoDragSettling] = useState(false);
+  const [videoDragDirection, setVideoDragDirection] = useState<"previous" | "next" | null>(null);
+  const [videoCaptionExpanded, setVideoCaptionExpanded] = useState(false);
+  const [videoCaptionCanExpand, setVideoCaptionCanExpand] = useState(false);
+  const [collapsedVideoCaption, setCollapsedVideoCaption] = useState("");
+  const videoCaptionMeasureRef = useRef<HTMLDivElement | null>(null);
+  const [messagePanel, setMessagePanel] = useState<XiaohongshuMessagePanel | null>(null);
+  const [selectedDmThreadId, setSelectedDmThreadId] = useState<string | null>(null);
+  const [dmDraft, setDmDraft] = useState("");
+  const [dmEmojiOpen, setDmEmojiOpen] = useState(false);
+  const [commentEmojiOpen, setCommentEmojiOpen] = useState(false);
+  const [commentMentionOpen, setCommentMentionOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<PendingDeleteTarget | null>(null);
+  const [pendingFeedAction, setPendingFeedAction] = useState<PendingFeedAction | null>(null);
+  const [profileDraft, setProfileDraft] = useState(state.profile);
+  const [settingsDraft, setSettingsDraft] = useState(state.settings);
+  const [expandedPrompts, setExpandedPrompts] = useState<Set<string>>(new Set());
+  const [draft, setDraft] = useState<XiaohongshuUserPostInput>({
+    title: "",
+    body: "",
+    tags: [],
+    image: {},
+  });
+  const [tagInput, setTagInput] = useState("");
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const profileCoverFileRef = useRef<HTMLInputElement | null>(null);
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement | null>(null);
+  const mainScrollTopRef = useRef(0);
+
+  const selectedNote = selectedNoteId ? state.notes.find(note => note.id === selectedNoteId) ?? null : null;
+  const requestClose = () => onClose(busy !== "idle");
+  const commentComposerExpanded = commentComposerFocused || Boolean(commentDraft.trim()) || Boolean(replyTarget) || commentEmojiOpen || commentMentionOpen;
+  const unreadCount = state.notifications.reduce((total, item) => total + notificationUnreadWeight(item), 0);
+  const engagementUnreadCount = state.notifications.reduce((total, item) => {
+    if (item.type !== "like" && item.type !== "save") return total;
+    return total + notificationUnreadWeight(item);
+  }, 0);
+  const followUnreadCount = state.notifications.filter(item => item.unread && item.type === "follow").length;
+  const commentUnreadCount = state.notifications.filter(item => item.unread && item.type === "comment").length;
+  const dmNotifications = state.notifications.filter(item => item.type === "dm");
+  const dmThreads = useMemo<XiaohongshuDmThread[]>(() => {
+    const groups = new Map<string, XiaohongshuNotification[]>();
+    dmNotifications.forEach((notice) => {
+      const threadName = notice.threadName?.trim() || notice.actorName.trim() || "小红书用户";
+      const threadId = notice.threadId?.trim() || `dm:${threadName}`;
+      groups.set(threadId, [...(groups.get(threadId) ?? []), notice]);
+    });
+    return Array.from(groups.entries())
+      .flatMap(([threadId, notifications]) => {
+        const sorted = [...notifications].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        const latest = sorted[sorted.length - 1];
+        if (!latest) return [];
+        const actorName = latest.threadName || sorted.find(item => item.direction !== "outgoing")?.actorName || latest.actorName || "小红书用户";
+        return [{
+          id: threadId,
+          actorName,
+          notifications: sorted,
+          latest,
+          unreadCount: sorted.reduce((total, item) => total + notificationUnreadWeight(item), 0),
+        }];
+      })
+      .sort((a, b) => Date.parse(b.latest.createdAt) - Date.parse(a.latest.createdAt));
+  }, [dmNotifications]);
+  const selectedDmThread = selectedDmThreadId ? dmThreads.find(thread => thread.id === selectedDmThreadId) ?? null : null;
+  const selectedMessageNotifications = messagePanel
+    ? state.notifications.filter(item => messagePanel === "engagement" ? item.type === "like" || item.type === "save" : item.type === messagePanel)
+    : [];
+  const selectedMessagePanelLabel = messagePanel === "engagement" ? "点赞和收藏" : messagePanel === "follow" ? "新增关注" : messagePanel === "comment" ? "评论" : "";
+  const selectedMessagePanelTitle = messagePanel === "engagement" ? "收到的赞和收藏" : selectedMessagePanelLabel;
+  const isMessageSubpage = selectedTab === "messages" && (Boolean(messagePanel) || Boolean(selectedDmThread));
+  const selectedAuthorAccount = selectedNote ? makeAccountFromNote(selectedNote) : null;
+  const selectedAuthorFollowing = isFollowingAccount(selectedAuthorAccount);
+
+  useEffect(() => {
+    const isBusy = busy !== "idle";
+    onBusyChange?.(isBusy);
+    if (!visible && !isBusy) {
+      onIdle?.();
+    }
+  }, [busy, visible, onBusyChange, onIdle]);
+
+  const hiddenFeedNoteIds = useMemo(() => new Set(state.feedHiddenNoteIds), [state.feedHiddenNoteIds]);
+  const followedAccountKeys = useMemo(() => new Set(state.socialGraph.following.map(accountKey)), [state.socialGraph.following]);
+  const discoverNotes = useMemo(() => state.notes.filter(note => note.type === "post" && note.feedScope !== "nearby" && !hiddenFeedNoteIds.has(note.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [hiddenFeedNoteIds, state.notes]);
+  const nearbyNotes = useMemo(() => state.notes.filter(note => note.type === "post" && note.feedScope === "nearby" && !hiddenFeedNoteIds.has(note.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [hiddenFeedNoteIds, state.notes]);
+  const followedNotes = useMemo(() => state.notes.filter(note => note.source !== "user" && !hiddenFeedNoteIds.has(note.id) && followedAccountKeys.has(noteAuthorKey(note))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [followedAccountKeys, hiddenFeedNoteIds, state.notes]);
+  const videoNotes = useMemo(() => state.notes.filter(note => note.type === "video" && !hiddenFeedNoteIds.has(note.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [hiddenFeedNoteIds, state.notes]);
+  const activeHomeNotes = homeFeedTab === "follow" ? followedNotes : homeFeedTab === "video" ? videoNotes : discoverNotes;
+  const activeVideoNoteIndex = useMemo(() => videoNotes.findIndex(note => note.id === selectedNoteId), [selectedNoteId, videoNotes]);
+  const activeVideoCaption = selectedNote?.type === "video" ? selectedNote.body : "";
+  const myNotes = useMemo(() => state.notes.filter(note => note.source === "user").sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [state.notes]);
+  const profileNotes = useMemo(() => {
+    if (profileTab === "notes") return myNotes;
+    const ids = profileTab === "comments"
+      ? [
+          ...state.userInteractions.commentedNoteIds,
+          ...state.notes.filter(note => note.comments.some(comment => comment.authorType === "user")).map(note => note.id),
+        ]
+      : profileTab === "saved"
+        ? [
+            ...state.userInteractions.savedNoteIds,
+            ...state.notes.filter(note => note.saved).map(note => note.id),
+          ]
+        : profileTab === "liked"
+          ? [
+              ...state.userInteractions.likedNoteIds,
+              ...state.notes.filter(note => note.liked).map(note => note.id),
+            ]
+          : [];
+    const idSet = new Set(ids);
+    return state.notes
+      .filter(note => idSet.has(note.id))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }, [myNotes, profileTab, state.notes, state.userInteractions]);
+  const homeColumns = useMemo(() => splitColumns(activeHomeNotes), [activeHomeNotes]);
+  const nearbyColumns = useMemo(() => splitColumns(nearbyNotes), [nearbyNotes]);
+  const profileColumns = useMemo(() => splitColumns(profileNotes), [profileNotes]);
+  const videoMovableStyle: CSSProperties = {
+    transform: `translate3d(0, ${videoDragOffset}px, 0)`,
+    transition: videoDragSettling ? "transform 190ms cubic-bezier(0.2, 0.82, 0.2, 1)" : "none",
+    willChange: "transform",
+  };
+  const videoPreviewNote = videoDragDirection ? getSiblingVideo(videoDragDirection) : undefined;
+  const videoPreviewStyle: CSSProperties | null = videoDragDirection
+    ? {
+        transform:
+          videoDragDirection === "next"
+            ? `translate3d(0, calc(${videoDragOffset}px + 100vh), 0)`
+            : `translate3d(0, calc(${videoDragOffset}px - 100vh), 0)`,
+        transition: videoDragSettling ? "transform 190ms cubic-bezier(0.2, 0.82, 0.2, 1)" : "none",
+        willChange: "transform",
+        pointerEvents: "none",
+      }
+    : null;
+  const userIdentity = useMemo(() => resolveUserIdentity(undefined, "xiaohongshu") ?? resolveUserIdentity(), []);
+  const userAvatar = userIdentity?.avatarUrl || pickDefaultAvatar(`user:${userIdentity?.id || state.profile.nickname}`);
+  const profileCoverImage = state.profile.coverImageAssetId ? imageMap[state.profile.coverImageAssetId] : "";
+  const profileCoverStyle: CSSProperties | undefined = profileCoverImage
+    ? { backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0.34), rgba(0,0,0,0.54)), url(${profileCoverImage})` }
+    : undefined;
+  const profileStats = useMemo(() => ({
+    followingCount: state.socialGraph.following.length,
+    followerCount: state.socialGraph.followers.length,
+    likedAndSavedCount: state.notes
+      .filter(note => note.source === "user")
+      .reduce((total, note) => total + note.likeCount + note.saveCount, 0),
+  }), [state.notes, state.socialGraph.followers.length, state.socialGraph.following.length]);
+  const characterAvatarMap = useMemo(() => {
+    const map = new Map<string, string>();
+    characters.forEach((character) => {
+      if (character.avatar) map.set(character.id, character.avatar);
+    });
+    return map;
+  }, [characters]);
+  const followedMentionCharacters = useMemo(() => {
+    const characterById = new Map(characters.map(character => [character.id, character]));
+    return state.socialGraph.following
+      .filter(account => account.type === "character")
+      .map(account => {
+        const character = characterById.get(account.id);
+        if (!character) return null;
+        return {
+          account,
+          character,
+          displayName: account.name || resolveCharacterXiaohongshuDisplayName(character),
+          avatar: account.avatar || character.avatar || "",
+        };
+      })
+      .filter((item): item is { account: XiaohongshuAccount; character: Character; displayName: string; avatar: string } => Boolean(item));
+  }, [characters, state.socialGraph.following]);
+
+  function findMentionCharacterInText(text: string): Character | undefined {
+    return [...followedMentionCharacters]
+      .sort((left, right) => right.displayName.length - left.displayName.length)
+      .find(item => text.includes(`@${item.displayName}`))
+      ?.character;
+  }
+
+  function clearErrorState() {
+    setError("");
+    setDebugErrorTitle("暂时无法完成小红书操作。");
+    setDebugRawOutput("");
+    setDebugParseError("");
+  }
+
+  function handleGenerationError(err: unknown, title = "暂时无法完成小红书操作。") {
+    const message = err instanceof Error ? err.message : String(err);
+    setDebugErrorTitle(title);
+    setError(message);
+    if (err instanceof XiaohongshuGenerationError) {
+      setDebugRawOutput(err.rawOutput || "");
+      setDebugParseError(err.parseError || "");
+    } else {
+      setDebugRawOutput("");
+      setDebugParseError(message);
+    }
+    onNotice?.(message);
+  }
+
+  function resolveAuthorAvatar(source: XiaohongshuAuthorType, authorId: string, authorName: string, seed: string): string {
+    if (source === "user") return userAvatar;
+    if (source === "character") return characterAvatarMap.get(authorId) || pickDefaultAvatar(`character:${authorId || authorName}`);
+    return pickDefaultAvatar(`npc:${authorName || authorId || seed}`);
+  }
+
+  function getNoteAvatar(note: XiaohongshuNote): string {
+    return resolveAuthorAvatar(note.source, note.authorId, note.authorName, note.id);
+  }
+
+  function getCommentAvatar(comment: XiaohongshuComment): string {
+    return resolveAuthorAvatar(comment.authorType, comment.authorId, comment.authorName, comment.id);
+  }
+
+  function getNotificationAvatar(actorName: string, seed: string): string {
+    const character = characters.find(item =>
+      item.name === actorName || resolveCharacterXiaohongshuDisplayName(item) === actorName
+    );
+    if (character?.avatar) return character.avatar;
+    if (actorName === state.profile.nickname || actorName === userIdentity?.name) return userAvatar;
+    return pickDefaultAvatar(`notice:${actorName || seed}`);
+  }
+
+  function getNotificationNote(notice: XiaohongshuNotification): XiaohongshuNote | null {
+    if (!notice.noteId) return null;
+    return state.notes.find(note => note.id === notice.noteId) ?? null;
+  }
+
+  function renderNotificationThumbnail(notice: XiaohongshuNotification) {
+    const note = getNotificationNote(notice);
+    if (note?.imageAssetId && imageMap[note.imageAssetId]) {
+      return <img src={imageMap[note.imageAssetId]} alt="" />;
+    }
+    return <span>{getXhsPlainText(notice.thumbnailText || note?.title || "笔记")}</span>;
+  }
+
+  function notificationEngagementCount(notice: XiaohongshuNotification): number {
+    if (notice.type !== "like" && notice.type !== "save") return 1;
+    return Math.max(1, Math.round(notice.count ?? parseNotificationCountFromText(notice.text)));
+  }
+
+  function notificationUnreadWeight(notice: XiaohongshuNotification): number {
+    if (!notice.unread) return 0;
+    return notificationEngagementCount(notice);
+  }
+
+  function notificationActorLabel(notice: XiaohongshuNotification) {
+    if (notice.type === "like" || notice.type === "save") {
+      const match = notice.text.match(/^(.+?)等\s*[0-9][\d.,，]*(?:\.\d+)?\s*(?:[kKwW万千])?\s*人/);
+      return match?.[1]?.trim() || notice.actorName;
+    }
+    return notice.actorName;
+  }
+
+  function formatNotificationAction(notice: XiaohongshuNotification) {
+    if (notice.type === "like") {
+      const count = notificationEngagementCount(notice);
+      return count > 1 ? `等${formatCount(count)}人赞了你的笔记` : "赞了你的笔记";
+    }
+    if (notice.type === "save") {
+      const count = notificationEngagementCount(notice);
+      return count > 1 ? `等${formatCount(count)}人收藏了你的笔记` : "收藏了你的笔记";
+    }
+    if (notice.type === "follow") return "关注了你";
+    if (notice.type === "comment") return "评论了你的笔记";
+    return notice.text;
+  }
+
+  function formatNotificationPreview(notice: XiaohongshuNotification) {
+    if (notice.type !== "comment") return "";
+    return notice.text
+      .replace(new RegExp(`^${notice.actorName}\\s*(评论了你的笔记|回复了你)[:：]?\\s*`), "")
+      .trim();
+  }
+
+  function notificationMatchesMessagePanel(notice: XiaohongshuNotification, panel: XiaohongshuMessagePanel): boolean {
+    if (panel === "engagement") return notice.type === "like" || notice.type === "save";
+    return notice.type === panel;
+  }
+
+  function handleOpenMessagePanel(panel: XiaohongshuMessagePanel) {
+    setSelectedDmThreadId(null);
+    setMessagePanel(panel);
+    setState((current) => {
+      let hasUnread = false;
+      const notifications = current.notifications.map((notice) => {
+        if (!notice.unread || !notificationMatchesMessagePanel(notice, panel)) return notice;
+        hasUnread = true;
+        return { ...notice, unread: false };
+      });
+      if (!hasUnread) return current;
+      return saveXiaohongshuState({
+        ...current,
+        notifications,
+      });
+    });
+  }
+
+  function handleOpenDmThread(thread: XiaohongshuDmThread) {
+    setMessagePanel(null);
+    setSelectedDmThreadId(thread.id);
+    const noticeIds = new Set(thread.notifications.map(notice => notice.id));
+    setState((current) => {
+      let hasUnread = false;
+      const notifications = current.notifications.map((notice) => {
+        if (!notice.unread || !noticeIds.has(notice.id)) return notice;
+        hasUnread = true;
+        return { ...notice, unread: false };
+      });
+      if (!hasUnread) return current;
+      return saveXiaohongshuState({
+        ...current,
+        notifications,
+      });
+    });
+  }
+
+  function createOutgoingDmMessage(thread: XiaohongshuDmThread, text: string, createdAt = appNowISO()): XiaohongshuNotification {
+    const userName = state.profile.nickname || userIdentity?.name || "我";
+    return {
+      ...makeXiaohongshuNotification({
+        type: "dm",
+        actorName: userName,
+        text,
+        thumbnailText: "私信",
+        direction: "outgoing",
+        threadId: thread.id,
+        threadName: thread.actorName,
+        unread: false,
+      }),
+      createdAt,
+    };
+  }
+
+  function handleSendDmMessage(thread: XiaohongshuDmThread) {
+    const text = dmDraft.trim();
+    if (!text || busy !== "idle") return;
+    setDmDraft("");
+    setDmEmojiOpen(false);
+    clearErrorState();
+    const userMessage = createOutgoingDmMessage(thread, text);
+    const current = saveXiaohongshuState({
+      ...state,
+      notifications: [userMessage, ...state.notifications],
+    });
+    setState(current);
+  }
+
+  async function handleGenerateDmReply(thread: XiaohongshuDmThread) {
+    if (busy !== "idle") return;
+    setBusy("dm-reply");
+    clearErrorState();
+    setDmEmojiOpen(false);
+    const pendingText = dmDraft.trim();
+    const pendingMessage = pendingText ? createOutgoingDmMessage(thread, pendingText, appNowISO()) : null;
+    if (pendingMessage) setDmDraft("");
+    let current = pendingMessage
+      ? saveXiaohongshuState({
+          ...state,
+          notifications: [pendingMessage, ...state.notifications],
+        })
+      : state;
+    if (pendingMessage) setState(current);
+    const threadId = thread.id;
+    const threadName = thread.actorName;
+    const userName = state.profile.nickname || userIdentity?.name || "我";
+    const baseMessages = pendingMessage ? [...thread.notifications, pendingMessage] : thread.notifications;
+    const latestUserText = pendingMessage?.text ?? [...baseMessages].reverse().find(message => message.direction === "outgoing")?.text ?? "";
+    if (!latestUserText) {
+      setBusy("idle");
+      onNotice?.("请先发送一条私信");
+      return;
+    }
+    try {
+      const reply = await generateXiaohongshuNpcDmReply({
+        threadName,
+        userName,
+        messages: baseMessages,
+        latestUserText,
+        settings: current.settings,
+      });
+      const replies = reply.messages
+        .filter(Boolean)
+        .map((message, index) => ({
+          ...makeXiaohongshuNotification({
+            type: "dm" as const,
+            actorName: threadName,
+            text: message,
+            thumbnailText: "私信",
+            direction: "incoming" as const,
+            threadId,
+            threadName,
+            unread: selectedDmThreadId !== threadId,
+          }),
+          createdAt: new Date(Date.now() + index + 1).toISOString(),
+        }));
+      if (replies.length > 0) {
+        current = saveXiaohongshuState({
+          ...current,
+          notifications: [...replies, ...current.notifications],
+        });
+        setState(current);
+      }
+    } catch (err) {
+      handleGenerationError(err, "暂时无法生成私信回复。");
+    } finally {
+      setBusy("idle");
+    }
+  }
+
+  function touchCharacterMemory(character: Character) {
+    incrementEventCounter(character.id);
+    maybeRunSummarization(character.id, character.name)
+      .catch(err => console.warn("[Xiaohongshu] Summarization check failed:", err));
+  }
+
+  function recordCharacterThreadCommentEvents(
+    character: Character,
+    sourceNote: XiaohongshuNote,
+    appliedNote: XiaohongshuNote,
+    threadComments: XiaohongshuComment[],
+  ) {
+    threadComments
+      .filter(comment =>
+        comment.authorType === "character"
+        && comment.authorId === character.id
+        && comment.text.trim()
+        && (comment.replyToCommentId || comment.replyTo)
+      )
+      .forEach((comment) => {
+        const targetComment = comment.replyToCommentId
+          ? appliedNote.comments.find(item => item.id === comment.replyToCommentId)
+          : undefined;
+        recordXiaohongshuReplyEvent({
+          characterId: character.id,
+          characterName: character.name,
+          note: sourceNote,
+          comment,
+          targetComment,
+        });
+      });
+  }
+
+  function makeCharacterAccount(character: Character): XiaohongshuAccount {
+    return {
+      type: "character",
+      id: character.id,
+      name: resolveCharacterXiaohongshuDisplayName(character),
+      avatar: character.avatar || undefined,
+      followedAt: appNowISO(),
+    };
+  }
+
+  function makeAccountFromNote(note: XiaohongshuNote): XiaohongshuAccount | null {
+    if (note.source === "user") return null;
+    return {
+      type: note.source,
+      id: note.authorId || (note.source === "npc" ? makeXiaohongshuNpcId(note.authorName) : note.source),
+      name: note.authorName,
+      followedAt: appNowISO(),
+    };
+  }
+
+  function isFollowingAccount(account: Pick<XiaohongshuAccount, "type" | "id"> | null): boolean {
+    if (!account) return false;
+    const key = accountKey(account);
+    return state.socialGraph.following.some(item => accountKey(item) === key);
+  }
+
+  function addFollowersToState(current: XiaohongshuState, accounts: XiaohongshuAccount[], note?: XiaohongshuNote): { next: XiaohongshuState; added: XiaohongshuAccount[] } {
+    const existing = new Set(current.socialGraph.followers.map(accountKey));
+    const added = dedupeAccounts(accounts.filter(account => account.name.trim()))
+      .filter(account => !existing.has(accountKey(account)))
+      .map(account => ({ ...account, followedAt: account.followedAt || appNowISO() }));
+    if (added.length === 0) return { next: current, added };
+    const notifications = added.map(account => makeXiaohongshuNotification({
+      type: "follow" as const,
+      noteId: note?.id,
+      actorName: account.name,
+      text: `${account.name} 关注了你`,
+      thumbnailText: note?.title,
+      unread: true,
+    }));
+    return {
+      added,
+      next: {
+        ...current,
+        profile: {
+          ...current.profile,
+          followerCount: current.socialGraph.followers.length + added.length,
+        },
+        socialGraph: {
+          ...current.socialGraph,
+          followers: [...added, ...current.socialGraph.followers],
+        },
+        notifications: [...notifications, ...current.notifications],
+      },
+    };
+  }
+
+  useEffect(() => {
+    setCharacters(loadCharacters());
+  }, []);
+
+  useEffect(() => {
+    const handleExternalUpdate = () => {
+      setState(loadXiaohongshuState());
+      setImageMap({});
+    };
+    window.addEventListener("xiaohongshu-updated", handleExternalUpdate);
+    return () => window.removeEventListener("xiaohongshu-updated", handleExternalUpdate);
+  }, []);
+
+  useEffect(() => {
+    setProfileTopbarVisible(false);
+    if (selectedTab !== "messages") {
+      setMessagePanel(null);
+      setSelectedDmThreadId(null);
+      setDmEmojiOpen(false);
+    }
+  }, [selectedTab]);
+
+  useEffect(() => {
+    setDmDraft("");
+    setDmEmojiOpen(false);
+  }, [selectedDmThreadId]);
+
+  useEffect(() => {
+    setCommentDraft("");
+    setReplyTarget(null);
+    setCommentComposerFocused(false);
+    setVideoCommentsOpen(false);
+    setVideoDragOffset(0);
+    setVideoDragSettling(false);
+    setVideoDragDirection(null);
+    setVideoCaptionExpanded(false);
+    setVideoCaptionCanExpand(false);
+    setCollapsedVideoCaption("");
+  }, [selectedNoteId]);
+
+  useLayoutEffect(() => {
+    if (selectedNoteId) {
+      detailScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: "auto" });
+      return;
+    }
+    mainScrollRef.current?.scrollTo({ top: mainScrollTopRef.current, left: 0, behavior: "auto" });
+  }, [selectedNoteId]);
+
+  useEffect(() => {
+    return () => {
+      if (videoSettleTimerRef.current !== null) {
+        window.clearTimeout(videoSettleTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeVideoCaption) {
+      setVideoCaptionCanExpand(false);
+      setCollapsedVideoCaption("");
+      return;
+    }
+    if (videoCaptionExpanded) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      const measureNode = videoCaptionMeasureRef.current;
+      if (!measureNode) return;
+
+      const computedStyle = window.getComputedStyle(measureNode);
+      const lineHeight = Number.parseFloat(computedStyle.lineHeight) || 19.6;
+      const maxHeight = lineHeight * 3 + 1;
+
+      measureNode.textContent = activeVideoCaption;
+      if (measureNode.scrollHeight <= maxHeight) {
+        setVideoCaptionCanExpand(false);
+        setCollapsedVideoCaption(activeVideoCaption);
+        return;
+      }
+
+      let left = 0;
+      let right = activeVideoCaption.length;
+      let best = "";
+      while (left <= right) {
+        const middle = Math.floor((left + right) / 2);
+        const candidate = activeVideoCaption.slice(0, middle).trimEnd();
+        measureNode.textContent = `${candidate}...  展开`;
+        if (measureNode.scrollHeight <= maxHeight) {
+          best = candidate;
+          left = middle + 1;
+        } else {
+          right = middle - 1;
+        }
+      }
+
+      setVideoCaptionCanExpand(true);
+      setCollapsedVideoCaption(best.slice(0, Math.max(0, best.length - 1)).trimEnd());
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [selectedNote?.id, activeVideoCaption, videoCaptionExpanded]);
+
+  useEffect(() => {
+    const assetIds = Array.from(new Set([
+      ...state.notes.map(note => note.imageAssetId).filter(Boolean),
+      state.profile.coverImageAssetId,
+    ].filter(Boolean))) as string[];
+    assetIds.forEach((assetId) => {
+      if (imageMap[assetId]) return;
+      getChatImageFromIndexedDB(assetId)
+        .then((dataUrl) => {
+          if (dataUrl) setImageMap(prev => ({ ...prev, [assetId]: dataUrl }));
+        })
+        .catch(() => undefined);
+    });
+  }, [state.notes, state.profile.coverImageAssetId, imageMap]);
+
+  function persist(next: XiaohongshuState) {
+    const saved = saveXiaohongshuState(next);
+    setState(saved);
+    return saved;
+  }
+
+  async function generateNpcFeedState(baseState: XiaohongshuState, activeSettings: XiaohongshuState["settings"]): Promise<{ state: XiaohongshuState; generated: XiaohongshuNote[] }> {
+    const generated = await generateXiaohongshuNpcFeed(
+      activeSettings,
+      baseState.socialGraph.following.filter(account => account.type === "npc"),
+      baseState.profile.ipLocation,
+      baseState.profile.nickname,
+    );
+    if (generated.length === 0) throw new Error("没有解析到小红书笔记。");
+    return {
+      generated,
+      state: saveXiaohongshuState({
+        ...baseState,
+        notes: [
+          ...generated,
+          ...baseState.notes,
+        ],
+      }),
+    };
+  }
+
+  async function generateCharacterActivityState(baseState: XiaohongshuState, activeSettings: XiaohongshuState["settings"]): Promise<XiaohongshuState> {
+    const ids = activeSettings.participantCharacterIds;
+    let current = baseState;
+    if (ids.length === 0) return current;
+
+    const participants = ids
+      .map(characterId => characters.find(item => item.id === characterId))
+      .filter((character): character is Character => Boolean(character));
+    let successCount = 0;
+    let firstError: unknown = null;
+
+    for (const character of participants) {
+      let activity: ParsedXiaohongshuCharacterActivity | null = null;
+      try {
+        activity = await generateXiaohongshuCharacterActivity(character.id, current.notes.slice(0, 30), activeSettings);
+      } catch (err) {
+        firstError ??= err;
+        console.warn("[Xiaohongshu] Character activity failed:", character.name, err);
+        continue;
+      }
+      if (!activity) continue;
+      successCount += 1;
+
+      const collectedNotifications: XiaohongshuState["notifications"] = [];
+      const updatedNotes = current.notes.map((note) => {
+        const related = activity.comments.filter(comment => comment.noteId === note.id);
+        if (related.length === 0) return note;
+        let nextNote = note;
+        for (const parsed of related) {
+          if (!parsed.text.trim()) continue;
+          const result = applyCharacterActivityComment({
+            note: nextNote,
+            character,
+            text: parsed.text,
+            liked: parsed.liked,
+            saved: parsed.saved,
+            thread: parsed.thread,
+          });
+          nextNote = result.note;
+          collectedNotifications.push(...result.notifications);
+          recordXiaohongshuCommentEvent({
+            characterId: character.id,
+            characterName: character.name,
+            note,
+            comment: result.mainComment,
+            liked: parsed.liked,
+            saved: parsed.saved,
+          });
+          recordCharacterThreadCommentEvents(character, note, result.note, result.threadComments);
+          touchCharacterMemory(character);
+        }
+        return nextNote;
+      });
+      const characterPost = createCharacterPost(character, activity);
+      if (characterPost) {
+        recordXiaohongshuPostEvent({
+          characterId: character.id,
+          characterName: character.name,
+          note: characterPost,
+        });
+        recordCharacterThreadCommentEvents(character, characterPost, characterPost, characterPost.comments);
+        touchCharacterMemory(character);
+      }
+      current = saveXiaohongshuState({
+        ...current,
+        notes: characterPost ? [characterPost, ...updatedNotes] : updatedNotes,
+        notifications: collectedNotifications.length > 0
+          ? [...collectedNotifications, ...current.notifications]
+          : current.notifications,
+      });
+      setState(current);
+    }
+
+    if (successCount === 0 && firstError) {
+      throw firstError instanceof Error ? firstError : new Error(String(firstError));
+    }
+    return current;
+  }
+
+  async function handleGenerateHomeContent() {
+    if (busy !== "idle") return;
+    clearErrorState();
+    try {
+      const activeSettings = state.settings;
+      setBusy("npc-feed");
+      const { state: withNpc } = await generateNpcFeedState(state, activeSettings);
+      setState(withNpc);
+
+      if (activeSettings.participantCharacterIds.length > 0) {
+        setBusy("character-activity");
+        const withCharacters = await generateCharacterActivityState(withNpc, activeSettings);
+        setState(withCharacters);
+      }
+      onNotice?.("小红书内容已生成");
+    } catch (err) {
+      handleGenerationError(err, "暂时无法刷新小红书内容。");
+    } finally {
+      setBusy("idle");
+    }
+  }
+
+  function handleSaveProfile() {
+    persist({
+      ...state,
+      profile: {
+        ...profileDraft,
+        followingCount: profileStats.followingCount,
+        followerCount: profileStats.followerCount,
+        likedAndSavedCount: profileStats.likedAndSavedCount,
+      },
+    });
+    setProfileOpen(false);
+  }
+
+  function handleSaveSettings() {
+    persist({
+      ...state,
+      settings: {
+        ...settingsDraft,
+        bilingualTranslationPrompt: settingsDraft.bilingualTranslationPrompt.trim() || DEFAULT_XIAOHONGSHU_BILINGUAL_PROMPT,
+        sendToCharacterProbability: Math.max(0, Math.min(100, Number(settingsDraft.sendToCharacterProbability) || 0)),
+      },
+    });
+    setSettingsOpen(false);
+  }
+
+  function handleResetSettingsDraft() {
+    setSettingsDraft(DEFAULT_XIAOHONGSHU_SETTINGS);
+  }
+
+  async function handleImageChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const image = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      const maxSize = 960;
+      const sourceWidth = image.width;
+      let sourceHeight = image.height;
+      const sourceX = 0;
+      let sourceY = 0;
+      if (sourceHeight / sourceWidth > XHS_MAX_IMAGE_HEIGHT_RATIO) {
+        sourceHeight = Math.round(sourceWidth * XHS_MAX_IMAGE_HEIGHT_RATIO);
+        sourceY = Math.round((image.height - sourceHeight) / 2);
+      }
+      let width = sourceWidth;
+      let height = sourceHeight;
+      if (width > maxSize || height > maxSize) {
+        if (width > height) {
+          height = Math.round(height / width * maxSize);
+          width = maxSize;
+        } else {
+          width = Math.round(width / height * maxSize);
+          height = maxSize;
+        }
+      }
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+      context.drawImage(image, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, width, height);
+      canvas.toBlob((blob) => {
+        URL.revokeObjectURL(objectUrl);
+        if (!blob) return;
+        saveChatImageToIndexedDB(blob).then((assetId) => {
+          const preview = URL.createObjectURL(blob);
+          setDraft(prev => ({ ...prev, image: { assetId, dataUrl: preview, width: canvas.width, height: canvas.height } }));
+          setImageMap(prev => ({ ...prev, [assetId]: preview }));
+        });
+      }, "image/jpeg", 0.82);
+    };
+    image.src = objectUrl;
+    event.target.value = "";
+  }
+
+  async function handleProfileCoverChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const image = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      const maxWidth = 1440;
+      let width = image.width;
+      let height = image.height;
+      if (width > maxWidth) {
+        height = Math.round(height / width * maxWidth);
+        width = maxWidth;
+      }
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+      context.drawImage(image, 0, 0, width, height);
+      canvas.toBlob((blob) => {
+        URL.revokeObjectURL(objectUrl);
+        if (!blob) return;
+        saveChatImageToIndexedDB(blob).then((assetId) => {
+          const preview = URL.createObjectURL(blob);
+          setImageMap(prev => ({ ...prev, [assetId]: preview }));
+          setState((current) => saveXiaohongshuState({
+            ...current,
+            profile: {
+              ...current.profile,
+              coverImageAssetId: assetId,
+            },
+          }));
+        });
+      }, "image/jpeg", 0.84);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+    image.src = objectUrl;
+  }
+
+  async function handlePublish() {
+    if (busy !== "idle" || (!draft.title.trim() && !draft.body.trim())) return;
+    setBusy("publish");
+    clearErrorState();
+    try {
+      const userNote = createUserXiaohongshuNote({ ...draft, tags: tagInput.split(/[,，、#\s]+/).filter(Boolean) }, state.profile);
+      let current = saveXiaohongshuState({
+        ...state,
+        notes: [userNote, ...state.notes],
+      });
+      setState(current);
+      setComposeOpen(false);
+      setDraft({ title: "", body: "", tags: [], image: {} });
+      setTagInput("");
+
+      setBusy("npc-reaction");
+      const npcReaction = await generateXiaohongshuNpcReactionForUserPost(userNote, current.settings);
+      const npcApplied = applyNpcReaction(userNote, npcReaction);
+      const npcFollowerAccounts = npcReaction.followerNames.map(makeNpcAccount);
+      let nextAfterNpc: XiaohongshuState = {
+        ...current,
+        notes: current.notes.map(note => note.id === userNote.id ? npcApplied.note : note),
+        notifications: [...npcApplied.notifications, ...current.notifications],
+      };
+      nextAfterNpc = addFollowersToState(nextAfterNpc, npcFollowerAccounts, userNote).next;
+      current = saveXiaohongshuState(nextAfterNpc);
+      setState(current);
+
+      setBusy("character-reaction");
+      for (const characterId of current.settings.participantCharacterIds) {
+        if (Math.random() * 100 > current.settings.sendToCharacterProbability) continue;
+        const character = characters.find(item => item.id === characterId);
+        if (!character) continue;
+        const latestNote = current.notes.find(note => note.id === userNote.id) ?? userNote;
+        const reaction = await generateXiaohongshuCharacterReactionToUserPost(characterId, latestNote, current.settings);
+        if (!reaction?.comment.trim()) continue;
+        const applied = applyCharacterReaction(latestNote, character, reaction);
+        const addedComment = findAddedCharacterComment(latestNote, applied.note, character);
+        let nextAfterCharacter: XiaohongshuState = {
+          ...current,
+          notes: current.notes.map(note => note.id === latestNote.id ? applied.note : note),
+          notifications: [...applied.notifications, ...current.notifications],
+        };
+        if (addedComment) {
+          recordXiaohongshuCommentEvent({
+            characterId: character.id,
+            characterName: character.name,
+            note: latestNote,
+            comment: addedComment,
+            liked: reaction.liked,
+            saved: reaction.saved,
+          });
+          recordCharacterThreadCommentEvents(character, latestNote, applied.note, applied.threadComments);
+          touchCharacterMemory(character);
+        }
+        if (reaction.followedAuthor) {
+          const followerResult = addFollowersToState(nextAfterCharacter, [makeCharacterAccount(character)], latestNote);
+          nextAfterCharacter = followerResult.next;
+          if (followerResult.added.length > 0) {
+            recordXiaohongshuFollowUserEvent({
+              characterId: character.id,
+              characterName: character.name,
+              userDisplayName: latestNote.authorName,
+            });
+            touchCharacterMemory(character);
+          }
+        }
+        current = saveXiaohongshuState(nextAfterCharacter);
+        setState(current);
+      }
+      onNotice?.("小红书笔记已发布");
+    } catch (err) {
+      handleGenerationError(err, "暂时无法发布小红书笔记。");
+    } finally {
+      setBusy("idle");
+    }
+  }
+
+  function handleToggleLike(note: XiaohongshuNote) {
+    setState((current) => {
+      let nextLiked = false;
+      const notes = current.notes.map((item) => {
+        if (item.id !== note.id) return item;
+        nextLiked = !item.liked;
+        return {
+          ...item,
+          liked: nextLiked,
+          likeCount: Math.max(0, item.likeCount + (item.liked ? -1 : 1)),
+          updatedAt: appNowISO(),
+        };
+      });
+      return saveXiaohongshuState({
+        ...current,
+        notes,
+        userInteractions: {
+          ...current.userInteractions,
+          likedNoteIds: nextLiked ? addId(current.userInteractions.likedNoteIds, note.id) : removeId(current.userInteractions.likedNoteIds, note.id),
+        },
+      });
+    });
+  }
+
+  function handleToggleSave(note: XiaohongshuNote) {
+    setState((current) => {
+      let nextSaved = false;
+      const notes = current.notes.map((item) => {
+        if (item.id !== note.id) return item;
+        nextSaved = !item.saved;
+        return {
+          ...item,
+          saved: nextSaved,
+          saveCount: Math.max(0, item.saveCount + (item.saved ? -1 : 1)),
+          updatedAt: appNowISO(),
+        };
+      });
+      return saveXiaohongshuState({
+        ...current,
+        notes,
+        userInteractions: {
+          ...current.userInteractions,
+          savedNoteIds: nextSaved ? addId(current.userInteractions.savedNoteIds, note.id) : removeId(current.userInteractions.savedNoteIds, note.id),
+        },
+      });
+    });
+  }
+
+  function handleToggleFollowAuthor(note: XiaohongshuNote) {
+    const account = makeAccountFromNote(note);
+    if (!account) return;
+    setState((current) => {
+      const key = accountKey(account);
+      const following = current.socialGraph.following;
+      const exists = following.some(item => accountKey(item) === key);
+      const nextFollowing = exists
+        ? following.filter(item => accountKey(item) !== key)
+        : [{ ...account, followedAt: appNowISO() }, ...following];
+      return saveXiaohongshuState({
+        ...current,
+        profile: {
+          ...current.profile,
+          followingCount: nextFollowing.length,
+        },
+        socialGraph: {
+          ...current.socialGraph,
+          following: nextFollowing,
+        },
+      });
+    });
+  }
+
+  function handleVoteComment(comment: XiaohongshuComment, vote: "like" | "dislike") {
+    setState((current) => saveXiaohongshuState({
+      ...current,
+      notes: current.notes.map((note) => {
+        if (note.id !== comment.noteId) return note;
+        return {
+          ...note,
+          comments: note.comments.map((item) => {
+            if (item.id !== comment.id) return item;
+            if (vote === "like") {
+              const liked = !item.liked;
+              return {
+                ...item,
+                liked,
+                disliked: liked ? false : item.disliked,
+                likeCount: Math.max(0, item.likeCount + (liked ? 1 : -1)),
+                dislikeCount: liked && item.disliked ? Math.max(0, item.dislikeCount - 1) : item.dislikeCount,
+              };
+            }
+            const disliked = !item.disliked;
+            return {
+              ...item,
+              disliked,
+              liked: disliked ? false : item.liked,
+              dislikeCount: Math.max(0, item.dislikeCount + (disliked ? 1 : -1)),
+              likeCount: disliked && item.liked ? Math.max(0, item.likeCount - 1) : item.likeCount,
+            };
+          }),
+          updatedAt: appNowISO(),
+        };
+      }),
+    }));
+  }
+
+  async function submitUserComment(options: { mentionCharacter?: Character; textOverride?: string } = {}) {
+    const text = (options.textOverride ?? commentDraft).trim();
+    if (busy !== "idle" || !selectedNote || !text) return;
+    const target = replyTarget && selectedNote.comments.some(comment => comment.id === replyTarget.id)
+      ? replyTarget
+      : undefined;
+    const mentionCharacter = options.mentionCharacter ?? findMentionCharacterInText(text);
+    const userComment = makeXiaohongshuComment({
+      noteId: selectedNote.id,
+      authorType: "user",
+      authorId: "user",
+      authorName: state.profile.nickname || "我",
+      text,
+      replyTo: target?.authorName,
+      replyToCommentId: target?.id,
+    });
+    let current = saveXiaohongshuState({
+      ...state,
+      notes: state.notes.map(note => note.id === selectedNote.id
+        ? {
+            ...note,
+            comments: [...note.comments, userComment],
+            commentCount: note.commentCount + 1,
+            updatedAt: appNowISO(),
+          }
+        : note),
+      userInteractions: {
+        ...state.userInteractions,
+        commentedNoteIds: addId(state.userInteractions.commentedNoteIds, selectedNote.id),
+      },
+    });
+    setState(current);
+    setCommentDraft("");
+    setCommentComposerFocused(false);
+    setCommentEmojiOpen(false);
+    setCommentMentionOpen(false);
+    setReplyTarget(null);
+    setBusy(mentionCharacter ? "mention-reply" : "comment-reply");
+    clearErrorState();
+    try {
+      let latestNote = current.notes.find(note => note.id === selectedNote.id);
+      if (!latestNote) return;
+      if (mentionCharacter) {
+        const reaction = await generateXiaohongshuCharacterMentionReply(mentionCharacter.id, latestNote, userComment, target, current.settings);
+        if (!reaction) {
+          onNotice?.("该角色暂时没有可用的小红书回复配置");
+          return;
+        }
+        if (reaction.comment.trim()) {
+          const applied = applyCharacterMentionReply(latestNote, mentionCharacter, reaction, userComment.id);
+          const addedComment = findAddedCharacterComment(latestNote, applied.note, mentionCharacter);
+          if (addedComment) {
+            recordXiaohongshuReplyEvent({
+              characterId: mentionCharacter.id,
+              characterName: mentionCharacter.name,
+              note: latestNote,
+              comment: addedComment,
+              targetComment: userComment,
+            });
+            recordCharacterThreadCommentEvents(mentionCharacter, latestNote, applied.note, applied.threadComments);
+            touchCharacterMemory(mentionCharacter);
+          }
+          current = saveXiaohongshuState({
+            ...current,
+            notes: current.notes.map(note => note.id === latestNote?.id ? applied.note : note),
+            notifications: [...applied.notifications, ...current.notifications],
+          });
+          setState(current);
+        }
+        return;
+      }
+      const roleCharacterId = target?.authorType === "character"
+        ? target.authorId
+        : latestNote.source === "character"
+          ? latestNote.authorId
+          : "";
+      const character = roleCharacterId ? characters.find(item => item.id === roleCharacterId) : undefined;
+      if (character) {
+        try {
+          const reaction = await generateXiaohongshuCharacterReplyToUserComment(character.id, latestNote, userComment, target, current.settings);
+          if (reaction?.comment.trim()) {
+            const applied = applyCharacterCommentReply(latestNote, character, reaction, userComment.id);
+            const addedComment = findAddedCharacterComment(latestNote, applied.note, character);
+            if (addedComment) {
+              recordXiaohongshuReplyEvent({
