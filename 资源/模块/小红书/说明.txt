@@ -14,3 +14,7 @@
 - lib__xiaohongshu-memory.ts → lib/xiaohongshu-memory.ts
 - lib__xiaohongshu-storage.ts → lib/xiaohongshu-storage.ts
 - lib__xiaohongshu-types.ts → lib/xiaohongshu-types.ts
+
+应用包（2026-12-04 新增）：
+- 小红书.html —— 可直接安装的自定义应用（单文件版）。在资源集市里打开本条目，选中这个文件，导入为「应用」即可安装，桌面会出现「小红书」图标。可刷信息流（AI 生成的路人笔记）、看笔记详情、点赞、评论、发帖（会引来路人与当前角色的评论）、请当前角色发动态；数据存在应用私有库里，卸载时可选保留。
+- 与原内置版的差异（降级项）：笔记不再投影进聊天的短期记忆；评论私信（DM）、@提及回复、角色自主活动调度未复刻；笔记无配图（纯文字＋渐变封面）；路人内容改由当前所选角色的生成通道产出。
