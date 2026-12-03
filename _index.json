@@ -1,7 +1,7 @@
 {
   "schema": "ai_phone_share_index",
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03T17:53:48.363Z",
+  "generatedAt": "2026-12-03T17:58:36.339Z",
   "folders": [
     {
       "name": "模块",
@@ -18,20 +18,17 @@
       "files": [
         "资源/模块/iOS现实桥/components__reality-bridge-app.tsx",
         "资源/模块/iOS现实桥/components__reality-bridge-scheduler.tsx",
-        "资源/模块/iOS现实桥/icon.svg",
-        "资源/模块/iOS现实桥/index.html",
         "资源/模块/iOS现实桥/lib__reality-bridge__engine.ts",
         "资源/模块/iOS现实桥/lib__reality-bridge__storage.ts",
         "资源/模块/iOS现实桥/lib__reality-bridge__types.ts",
-        "资源/模块/iOS现实桥/manifest.json",
         "资源/模块/iOS现实桥/现实桥控制台.zip"
       ],
       "images": [],
-      "description": "模块：iOS现实桥（realitybridge）\n是什么：连接 iOS 快捷指令的桥：在小手机里维护桥的设置、收件箱与规则，把 iOS 侧（快捷指令、日历、健康等）事件拉进来供角色感知和调用，含后台轮询调度器。\n为何封存：用户用的是 Android，没有 iOS 设备与快捷指令环境，不需要常驻主包（用户 2026-12-03/04 拍板移出）。\n封存日期：2026-12-04\n状态：主包已移除（桌面注册条目、装配引用、界面组件与调度器已删）；待模块包加载器完成后可按需装回。\n注意：lib/reality-bridge/ 三个底层文件是共用基础设施——离线推送（lib/push-outbox-client.ts、lib/push-bridge-sync.ts）、角色工具执行器（lib/tool-executor.ts）、自定义应用宿主（lib/custom-app-host-api.ts）等在用功能仍在引用，主包内暂留；本条目内的是完整封存副本。\n\n封存文件（仓库内文件名 → 原工程路径）：\n- components__reality-bridge-app.tsx → components/reality-bridge-app.tsx\n- components__reality-bridge-scheduler.tsx → components/reality-bridge-sche",
+      "description": "【应用包】现实桥控制台.zip\n现实桥的控制台应用：查看状态快照、回传信号、触发已登记的快捷动作。在资源集市里选中这个 zip，导入为「应用」安装。\n注意：它依赖宿主里的现实桥管道；没有 iPhone 管道时（例如纯 Android）装了也无数据可看，仅作留底。\n\n其余文件（components__ / lib__ 开头）是原版源码存档，仅供留底。散装的 manifest/index/icon 已并入 zip，2026-12-04 清理。",
       "author": "",
       "avatar": "",
       "ownerHash": "",
-      "updatedAt": "2026-12-04T00:51:08+08:00"
+      "updatedAt": "2026-12-04T01:58:24+08:00"
     },
     {
       "folder": "模块",
@@ -45,11 +42,11 @@
         "资源/模块/互动设备/lib__toy-ble.ts"
       ],
       "images": [],
-      "description": "模块：互动设备（toydevice）\n是什么：通过蓝牙（BLE）连接实体互动设备的控制界面，含桌面悬浮控制球；聊天引擎在角色开启设备控制时，可借 lib/toy-ble 的控制器下发指令。\n为何封存：用户没有对应的实体小玩具，不需要常驻主包（用户 2026-12-03/04 拍板移出）。\n封存日期：2026-12-04\n状态：主包已移除（桌面注册条目、装配引用与界面组件已删）；待模块包加载器完成后可按需装回。\n注意：lib/toy-ble.ts 被聊天引擎（lib/chat-engine.ts）与追问服务（lib/follow-up-service.ts）引用，主包内暂留一份在用副本；本条目内的是完整封存副本。\n\n封存文件（仓库内文件名 → 原工程路径）：\n- components__toy__toy-device-app.tsx → components/toy/toy-device-app.tsx\n- components__toy__toy-float.tsx → components/toy/toy-float.tsx\n- lib__toy-ble.ts → lib/toy-ble.ts\n\n改造结论（2026-12-04）：无法改造为自定义应用，不做包。\n原因：本模块的核心是蓝牙连接实体设备，走宿主原生 Capacitor 插件 ToyBle（见 lib__toy-ble.",
+      "description": "【仅存档】互动设备未做应用包。\n原因：它靠蓝牙连实体设备，蓝牙是手机的原生能力，应用沙箱里没有这一项，做成应用包也是空壳。\n本条目里的文件是原版源码存档（components__ / lib__ 开头），仅供留底，不要导入。\n聊天里他控制设备的链路走主包，不受影响。",
       "author": "",
       "avatar": "",
       "ownerHash": "",
-      "updatedAt": "2026-12-04T00:45:38+08:00"
+      "updatedAt": "2026-12-04T01:58:24+08:00"
     },
     {
       "folder": "模块",
@@ -79,16 +76,14 @@
         "资源/模块/小红书/lib__xiaohongshu-memory.ts",
         "资源/模块/小红书/lib__xiaohongshu-storage.ts",
         "资源/模块/小红书/lib__xiaohongshu-types.ts",
-        "资源/模块/小红书/小红书.html",
-        "资源/模块/小红书/小红书.zip",
         "资源/模块/小红书/小红书完整版.zip"
       ],
       "images": [],
-      "description": "模块：小红书（xiaohongshu）\n是什么：小手机内置的仿小红书应用：角色发笔记、刷信息流、评论互动，笔记内容会投影进角色的短期记忆。\n为何封存：用户不需要这个常驻应用（用户 2026-12-03/04 拍板移出）。\n封存日期：2026-12-04\n状态：主包已移除（桌面注册条目、装配引用与界面组件已删）；待模块包加载器完成后可按需装回。\n注意一：lib/xiaohongshu-* 五个底层文件被在用功能引用——聊天短期记忆组装（lib/short-term-assembler.ts 用 xiaohongshu-memory）、媒体维护（lib/media-maintenance.ts）、存储空间统计（lib/storage-space.ts）、调试面板（components/debug-prompt-panel.tsx），主包内暂留；本条目内的是完整封存副本。\n注意二：「查手机」里内嵌的小红书页面（components/checkphone/checkphone-xiaohongshu-page.tsx）是查手机自己的快照渲染，不属于本模块，未封存、未移除。\n注意三：public/xiaohongshu/avatars/ 下的头像图片（二进制，约 512KB）未入仓，仍留在工程仓库内。\n\n封存文件（仓库内文件名 → 原工程路径）：\n- components__xiaohong",
+      "description": "【装这个】小红书完整版.zip（v1.0.1）\n从小手机主包拆出的小红书，完整功能版：在资源集市里打开本条目，选中这个 zip，导入为「应用」即可安装。\n（需先把小手机升级到 alpha5 或更新版本，新宿主才认它用到的权限。）\n\n其余文件（components__ / lib__ 开头）是原版源码存档，仅供留底，不要导入。\n旧的降级版（单文件 html 与初版 zip）已于 2026-12-04 清理下架，避免装错；如需找回，仓库 git 历史里还在。",
       "author": "",
       "avatar": "",
       "ownerHash": "",
-      "updatedAt": "2026-12-04T01:53:37+08:00"
+      "updatedAt": "2026-12-04T01:58:24+08:00"
     }
   ]
 }
