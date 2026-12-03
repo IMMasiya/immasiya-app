@@ -1,14 +1,4 @@
-模块：互动设备（toydevice）
-是什么：通过蓝牙（BLE）连接实体互动设备的控制界面，含桌面悬浮控制球；聊天引擎在角色开启设备控制时，可借 lib/toy-ble 的控制器下发指令。
-为何封存：用户没有对应的实体小玩具，不需要常驻主包（用户 2026-12-03/04 拍板移出）。
-封存日期：2026-12-04
-状态：主包已移除（桌面注册条目、装配引用与界面组件已删）；待模块包加载器完成后可按需装回。
-注意：lib/toy-ble.ts 被聊天引擎（lib/chat-engine.ts）与追问服务（lib/follow-up-service.ts）引用，主包内暂留一份在用副本；本条目内的是完整封存副本。
-
-封存文件（仓库内文件名 → 原工程路径）：
-- components__toy__toy-device-app.tsx → components/toy/toy-device-app.tsx
-- components__toy__toy-float.tsx → components/toy/toy-float.tsx
-- lib__toy-ble.ts → lib/toy-ble.ts
-
-改造结论（2026-12-04）：无法改造为自定义应用，不做包。
-原因：本模块的核心是蓝牙连接实体设备，走宿主原生 Capacitor 插件 ToyBle（见 lib__toy-ble.ts）；自定义应用运行在沙盒 iframe 里，只能调用 window.AiPhone SDK，而 SDK 的能力清单（权限全表与宿主实现）中没有任何蓝牙/设备控制通道，也没有可供调用的玩具控制工具——装上也只能是空壳，故不做。聊天侧的设备控制链路（lib/toy-ble 的在用副本）仍留在主包，不受影响。
+【仅存档】互动设备未做应用包。
+原因：它靠蓝牙连实体设备，蓝牙是手机的原生能力，应用沙箱里没有这一项，做成应用包也是空壳。
+本条目里的文件是原版源码存档（components__ / lib__ 开头），仅供留底，不要导入。
+聊天里他控制设备的链路走主包，不受影响。

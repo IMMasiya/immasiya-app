@@ -1,18 +1,5 @@
-模块：iOS现实桥（realitybridge）
-是什么：连接 iOS 快捷指令的桥：在小手机里维护桥的设置、收件箱与规则，把 iOS 侧（快捷指令、日历、健康等）事件拉进来供角色感知和调用，含后台轮询调度器。
-为何封存：用户用的是 Android，没有 iOS 设备与快捷指令环境，不需要常驻主包（用户 2026-12-03/04 拍板移出）。
-封存日期：2026-12-04
-状态：主包已移除（桌面注册条目、装配引用、界面组件与调度器已删）；待模块包加载器完成后可按需装回。
-注意：lib/reality-bridge/ 三个底层文件是共用基础设施——离线推送（lib/push-outbox-client.ts、lib/push-bridge-sync.ts）、角色工具执行器（lib/tool-executor.ts）、自定义应用宿主（lib/custom-app-host-api.ts）等在用功能仍在引用，主包内暂留；本条目内的是完整封存副本。
+【应用包】现实桥控制台.zip
+现实桥的控制台应用：查看状态快照、回传信号、触发已登记的快捷动作。在资源集市里选中这个 zip，导入为「应用」安装。
+注意：它依赖宿主里的现实桥管道；没有 iPhone 管道时（例如纯 Android）装了也无数据可看，仅作留底。
 
-封存文件（仓库内文件名 → 原工程路径）：
-- components__reality-bridge-app.tsx → components/reality-bridge-app.tsx
-- components__reality-bridge-scheduler.tsx → components/reality-bridge-scheduler.tsx
-- lib__reality-bridge__engine.ts → lib/reality-bridge/engine.ts
-- lib__reality-bridge__storage.ts → lib/reality-bridge/storage.ts
-- lib__reality-bridge__types.ts → lib/reality-bridge/types.ts
-
-应用包（2026-12-04 新增，未压缩的源文件三件套）：
-- manifest.json + index.html + icon.svg = 「现实桥控制台」自定义应用包（zip 格式）的全部内容：查看手机状态快照、向 iPhone 回传信号、触发已登记的快捷动作、记录收到的现实信号。已在本地按宿主载入代码同等规则验包通过。
-- 为什么是散件而不是 zip：当前 GitHub 连接通道只能传文本，传不了二进制 zip（实测 zip 会被存成 base64 文本而损坏）。在电脑上把这三个文件压成 zip（文件放在压缩包根目录、不要带文件夹），传回本目录或拷到手机，即可在应用市场「本地导入」安装，或在集市里把该 zip 导入为「应用」。
-- 降级项：控制台没有管道配置与联动规则编辑界面（配置仍保存在宿主现实桥基础设施里）；管道从未配置过时，应用内会如实提示未配置，相关功能不可用。
+其余文件（components__ / lib__ 开头）是原版源码存档，仅供留底。散装的 manifest/index/icon 已并入 zip，2026-12-04 清理。

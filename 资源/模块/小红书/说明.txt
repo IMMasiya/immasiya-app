@@ -1,27 +1,6 @@
-模块：小红书（xiaohongshu）
-是什么：小手机内置的仿小红书应用：角色发笔记、刷信息流、评论互动，笔记内容会投影进角色的短期记忆。
-为何封存：用户不需要这个常驻应用（用户 2026-12-03/04 拍板移出）。
-封存日期：2026-12-04
-状态：主包已移除（桌面注册条目、装配引用与界面组件已删）；待模块包加载器完成后可按需装回。
-注意一：lib/xiaohongshu-* 五个底层文件被在用功能引用——聊天短期记忆组装（lib/short-term-assembler.ts 用 xiaohongshu-memory）、媒体维护（lib/media-maintenance.ts）、存储空间统计（lib/storage-space.ts）、调试面板（components/debug-prompt-panel.tsx），主包内暂留；本条目内的是完整封存副本。
-注意二：「查手机」里内嵌的小红书页面（components/checkphone/checkphone-xiaohongshu-page.tsx）是查手机自己的快照渲染，不属于本模块，未封存、未移除。
-注意三：public/xiaohongshu/avatars/ 下的头像图片（二进制，约 512KB）未入仓，仍留在工程仓库内。
+【装这个】小红书完整版.zip（v1.0.1）
+从小手机主包拆出的小红书，完整功能版：在资源集市里打开本条目，选中这个 zip，导入为「应用」即可安装。
+（需先把小手机升级到 alpha5 或更新版本，新宿主才认它用到的权限。）
 
-封存文件（仓库内文件名 → 原工程路径）：
-- components__xiaohongshu__xiaohongshu-app.tsx.part1 + .part2 → components/xiaohongshu/xiaohongshu-app.tsx（原文件过大，拆成两半封存，按 part1、part2 顺序拼接即还原）
-- lib__xiaohongshu-character-profile.ts → lib/xiaohongshu-character-profile.ts
-- lib__xiaohongshu-engine.ts → lib/xiaohongshu-engine.ts
-- lib__xiaohongshu-memory.ts → lib/xiaohongshu-memory.ts
-- lib__xiaohongshu-storage.ts → lib/xiaohongshu-storage.ts
-- lib__xiaohongshu-types.ts → lib/xiaohongshu-types.ts
-
-应用包（2026-12-04 新增）：
-- 小红书.html —— 可直接安装的自定义应用（单文件版）。在资源集市里打开本条目，选中这个文件，导入为「应用」即可安装，桌面会出现「小红书」图标。可刷信息流（AI 生成的路人笔记）、看笔记详情、点赞、评论、发帖（会引来路人与当前角色的评论）、请当前角色发动态；数据存在应用私有库里，卸载时可选保留。
-- 与原内置版的差异（降级项）：笔记不再投影进聊天的短期记忆；评论私信（DM）、@提及回复、角色自主活动调度未复刻；笔记无配图（纯文字＋渐变封面）；路人内容改由当前所选角色的生成通道产出。
-
-【小红书完整版.zip】（新版，推荐）
-标准应用包（manifest.json + index.html），从资源集市导入即可安装。
-完整移植原版功能：发现/附近/视频三流、笔记详情、评论楼中楼、点赞收藏、关注、私信（网友与角色）、@提及触发角色回复、角色自主动态、用户发帖互动（网友+角色概率反应）、双语译文、六个 NPC 提示词与角色昵称可在应用内设置里改。
-角色在小红书的发帖/评论/回复/关注会投影进聊天短期记忆（走宿主新增的 context 上下文投影通道，与原版投影格式一致）。
-要求：宿主为扩容后的新版（alpha5 及以后，含 context.read/context.write 权限支持）；旧宿主装上会缺投影与部分权限。
-与单文件降级版的区别：降级版无记忆投影、无私信/提及/角色自主活动；完整版为全功能。
+其余文件（components__ / lib__ 开头）是原版源码存档，仅供留底，不要导入。
+旧的降级版（单文件 html 与初版 zip）已于 2026-12-04 清理下架，避免装错；如需找回，仓库 git 历史里还在。
