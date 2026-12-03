@@ -1,0 +1,11 @@
+模块：互动设备（toydevice）
+是什么：通过蓝牙（BLE）连接实体互动设备的控制界面，含桌面悬浮控制球；聊天引擎在角色开启设备控制时，可借 lib/toy-ble 的控制器下发指令。
+为何封存：用户没有对应的实体小玩具，不需要常驻主包（用户 2026-12-03/04 拍板移出）。
+封存日期：2026-12-04
+状态：主包已移除（桌面注册条目、装配引用与界面组件已删）；待模块包加载器完成后可按需装回。
+注意：lib/toy-ble.ts 被聊天引擎（lib/chat-engine.ts）与追问服务（lib/follow-up-service.ts）引用，主包内暂留一份在用副本；本条目内的是完整封存副本。
+
+封存文件（仓库内文件名 → 原工程路径）：
+- components__toy__toy-device-app.tsx → components/toy/toy-device-app.tsx
+- components__toy__toy-float.tsx → components/toy/toy-float.tsx
+- lib__toy-ble.ts → lib/toy-ble.ts
