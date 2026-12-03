@@ -1,0 +1,29 @@
+{
+  "schema": "ai_phone_share_index",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-03T15:35:54.000Z",
+  "folders": [
+    {
+      "name": "模块",
+      "count": 1
+    }
+  ],
+  "entries": [
+    {
+      "folder": "模块",
+      "name": "仓库说明",
+      "dirName": "仓库说明",
+      "type": "dir",
+      "path": "资源/模块/仓库说明",
+      "files": [
+        "资源/模块/仓库说明/说明.txt"
+      ],
+      "images": [],
+      "description": "这是我自己仓库的第一条资源，用来验证集市能正确读取本仓库。\n以后从小手机主包拆出的模块包会陆续上架到这里，按需下载。",
+      "author": "",
+      "avatar": "",
+      "ownerHash": "",
+      "updatedAt": "2026-12-03T15:35:54.000Z"
+    }
+  ]
+}
