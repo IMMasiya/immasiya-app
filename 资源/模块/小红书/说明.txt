@@ -8,7 +8,7 @@
 注意三：public/xiaohongshu/avatars/ 下的头像图片（二进制，约 512KB）未入仓，仍留在工程仓库内。
 
 封存文件（仓库内文件名 → 原工程路径）：
-- components__xiaohongshu__xiaohongshu-app.tsx → components/xiaohongshu/xiaohongshu-app.tsx
+- components__xiaohongshu__xiaohongshu-app.tsx.part1 + .part2 → components/xiaohongshu/xiaohongshu-app.tsx（原文件过大，拆成两半封存，按 part1、part2 顺序拼接即还原）
 - lib__xiaohongshu-character-profile.ts → lib/xiaohongshu-character-profile.ts
 - lib__xiaohongshu-engine.ts → lib/xiaohongshu-engine.ts
 - lib__xiaohongshu-memory.ts → lib/xiaohongshu-memory.ts
