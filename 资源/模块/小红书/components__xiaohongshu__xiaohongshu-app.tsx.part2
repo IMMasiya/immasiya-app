@@ -1,0 +1,1560 @@
+                characterId: character.id,
+                characterName: character.name,
+                note: latestNote,
+                comment: addedComment,
+                targetComment: userComment,
+              });
+              recordCharacterThreadCommentEvents(character, latestNote, applied.note, applied.threadComments);
+              touchCharacterMemory(character);
+            }
+            current = saveXiaohongshuState({
+              ...current,
+              notes: current.notes.map(note => note.id === latestNote?.id ? applied.note : note),
+              notifications: [...applied.notifications, ...current.notifications],
+            });
+            setState(current);
+            latestNote = applied.note;
+          }
+        } catch (err) {
+          handleGenerationError(err, "暂时无法生成评论回复。");
+        }
+      }
+      const npcReply = await generateXiaohongshuNpcReplyToUserComment(latestNote, userComment, current.settings, target);
+      const npcApplied = applyNpcCommentReply(latestNote, npcReply, userComment.id);
+      current = saveXiaohongshuState({
+        ...current,
+        notes: current.notes.map(note => note.id === latestNote?.id ? npcApplied.note : note),
+        notifications: [...npcApplied.notifications, ...current.notifications],
+      });
+      setState(current);
+    } catch (err) {
+      handleGenerationError(err, mentionCharacter ? "暂时无法生成@回复。" : "暂时无法生成评论回复。");
+    } finally {
+      setBusy("idle");
+    }
+  }
+
+  function handleSubmitUserComment() {
+    void submitUserComment();
+  }
+
+  async function handleLoadMoreComments(note: XiaohongshuNote) {
+    if (busy !== "idle") return;
+    const latestNote = state.notes.find(item => item.id === note.id) ?? note;
+    setBusy("more-comments");
+    clearErrorState();
+    try {
+      const reaction = await generateXiaohongshuNpcMoreComments(latestNote, state.settings);
+      const addedCount = reaction.comments.filter(comment => comment.text).length;
+      if (addedCount === 0) throw new Error("没有解析到新的小红书评论。");
+      const updatedNote = applyNpcMoreComments(latestNote, reaction);
+      setState(saveXiaohongshuState({
+        ...state,
+        notes: state.notes.map(item => item.id === latestNote.id ? updatedNote : item),
+      }));
+      onNotice?.(`已加载 ${addedCount} 条新评论`);
+    } catch (err) {
+      handleGenerationError(err, "暂时无法加载更多评论。");
+    } finally {
+      setBusy("idle");
+    }
+  }
+
+  function requestDeleteNote(note: XiaohongshuNote) {
+    setDeleteTarget({
+      type: "note",
+      noteId: note.id,
+      title: note.title.trim() || note.body.trim().slice(0, 24) || "这篇笔记",
+    });
+  }
+
+  function requestDeleteComment(comment: XiaohongshuComment) {
+    const note = state.notes.find(item => item.id === comment.noteId);
+    setDeleteTarget({
+      type: "comment",
+      comment,
+      noteTitle: note?.title.trim() || note?.body.trim().slice(0, 24) || "这篇笔记",
+    });
+  }
+
+  function handleDeleteComment(comment: XiaohongshuComment) {
+    const sourceNote = state.notes.find(note => note.id === comment.noteId);
+    const deletedCommentIdsForEvents = sourceNote ? collectCommentThreadIds(sourceNote.comments, comment.id) : new Set([comment.id]);
+    deletedCommentIdsForEvents.forEach(id => deleteXiaohongshuProjectionEventForComment(id));
+    setState((current) => {
+      const notes = current.notes.map((note) => {
+        if (note.id !== comment.noteId) return note;
+        const deletedCommentIds = collectCommentThreadIds(note.comments, comment.id);
+        const comments = note.comments.filter(item => !deletedCommentIds.has(item.id));
+        return {
+          ...note,
+          comments,
+          commentCount: Math.max(0, note.commentCount - deletedCommentIds.size),
+          updatedAt: appNowISO(),
+        };
+      });
+      const targetNote = notes.find(note => note.id === comment.noteId);
+      return saveXiaohongshuState({
+        ...current,
+        notes,
+        userInteractions: {
+          ...current.userInteractions,
+          commentedNoteIds: targetNote && (comment.authorType !== "user" || noteHasUserComment(targetNote))
+            ? current.userInteractions.commentedNoteIds
+            : removeId(current.userInteractions.commentedNoteIds, comment.noteId),
+        },
+      });
+    });
+    if (replyTarget && deletedCommentIdsForEvents.has(replyTarget.id)) setReplyTarget(null);
+  }
+
+  function handleDeleteNote(noteId: string) {
+    deleteXiaohongshuProjectionEventsForNote(noteId);
+    setState((current) => saveXiaohongshuState({
+      ...current,
+      notes: current.notes.filter(note => note.id !== noteId),
+      feedHiddenNoteIds: removeId(current.feedHiddenNoteIds, noteId),
+      notifications: current.notifications.filter(notice => notice.noteId !== noteId),
+      userInteractions: {
+        likedNoteIds: removeId(current.userInteractions.likedNoteIds, noteId),
+        savedNoteIds: removeId(current.userInteractions.savedNoteIds, noteId),
+        commentedNoteIds: removeId(current.userInteractions.commentedNoteIds, noteId),
+      },
+    }));
+    setSelectedNoteId(null);
+    setVideoCommentsOpen(false);
+    setReplyTarget(null);
+    setCommentDraft("");
+    setCommentEmojiOpen(false);
+    setCommentMentionOpen(false);
+  }
+
+  function requestFeedAction(action: PendingFeedAction) {
+    if (busy !== "idle") return;
+    setPendingFeedAction(action);
+  }
+
+  function handleClearAllContent() {
+    const visibleFeedIds = new Set([...discoverNotes, ...nearbyNotes, ...videoNotes].map(note => note.id));
+    visibleFeedIds.forEach(noteId => deleteXiaohongshuProjectionEventsForNote(noteId));
+    setState((current) => saveXiaohongshuState({
+      ...current,
+      feedHiddenNoteIds: Array.from(new Set([...current.feedHiddenNoteIds, ...visibleFeedIds])),
+    }));
+    if (selectedNoteId && visibleFeedIds.has(selectedNoteId)) {
+      setSelectedNoteId(null);
+      setVideoCommentsOpen(false);
+    }
+    setMessagePanel(null);
+    setSelectedDmThreadId(null);
+    setReplyTarget(null);
+    setCommentDraft("");
+    setCommentEmojiOpen(false);
+    setCommentMentionOpen(false);
+    onNotice?.("首页推荐、附近和视频内容已清空");
+  }
+
+  function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    if (deleteTarget.type === "note") {
+      handleDeleteNote(deleteTarget.noteId);
+    } else {
+      handleDeleteComment(deleteTarget.comment);
+    }
+    setDeleteTarget(null);
+  }
+
+  async function handleConfirmFeedAction() {
+    if (!pendingFeedAction) return;
+    const action = pendingFeedAction;
+    setPendingFeedAction(null);
+    if (action === "refresh") {
+      await handleGenerateHomeContent();
+    } else {
+      handleClearAllContent();
+    }
+  }
+
+  function handlePickCommentEmoji(emoji: string) {
+    setCommentDraft(prev => `${prev}${emoji}`);
+    setCommentComposerFocused(true);
+  }
+
+  function handleMentionCharacter(displayName: string) {
+    const mention = `@${displayName}`;
+    setCommentDraft((current) => {
+      const base = current.replace(/\s+$/g, "");
+      if (base.includes(mention)) return `${base} `;
+      return base ? `${base} ${mention} ` : `${mention} `;
+    });
+    setCommentMentionOpen(false);
+    setCommentEmojiOpen(false);
+    setCommentComposerFocused(true);
+  }
+
+  const commentToolbar = (
+    <>
+      {commentMentionOpen ? (
+        <div className="xhs-comment-mention-panel">
+          {followedMentionCharacters.length > 0 ? (
+            followedMentionCharacters.map(({ account, displayName, avatar }) => (
+              <button
+                key={`${account.type}:${account.id}`}
+                type="button"
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => handleMentionCharacter(displayName)}
+                disabled={busy !== "idle"}
+              >
+                <span>{avatar ? <img src={avatar} alt="" /> : displayName.slice(0, 1)}</span>
+                <em>{displayName}</em>
+              </button>
+            ))
+          ) : (
+            <span className="xhs-comment-panel-empty">暂无已关注角色</span>
+          )}
+        </div>
+      ) : null}
+      {commentEmojiOpen ? (
+        <div className="xhs-comment-emoji-panel">
+          {XHS_DM_EMOJIS.map(emoji => (
+            <button
+              key={emoji}
+              type="button"
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => handlePickCommentEmoji(emoji)}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="xhs-comment-toolbar">
+        <div className="xhs-comment-toolbar-icons">
+          <button
+            type="button"
+            className={commentMentionOpen ? "is-active" : ""}
+            aria-label="@已关注角色"
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              setCommentMentionOpen(prev => !prev);
+              setCommentEmojiOpen(false);
+            }}
+            disabled={busy !== "idle"}
+          >
+            <AtSign size={22} strokeWidth={2.05} />
+          </button>
+          <button
+            type="button"
+            className={commentEmojiOpen ? "is-active" : ""}
+            aria-label="选择表情"
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              setCommentEmojiOpen(prev => !prev);
+              setCommentMentionOpen(false);
+            }}
+            disabled={busy !== "idle"}
+          >
+            <Smile size={22} strokeWidth={2.05} />
+          </button>
+        </div>
+        <button
+          type="button"
+          className="xhs-comment-toolbar-send"
+          onClick={handleSubmitUserComment}
+          disabled={busy !== "idle" || !commentDraft.trim()}
+        >
+          {busy === "comment-reply" || busy === "mention-reply" ? <Loader2 className="cp-spin" size={15} /> : "发送"}
+        </button>
+      </div>
+    </>
+  );
+
+  function handleMainScroll(event: UIEvent<HTMLDivElement>) {
+    mainScrollTopRef.current = event.currentTarget.scrollTop;
+    if (selectedTab !== "profile") {
+      setProfileTopbarVisible(false);
+      return;
+    }
+    const nextVisible = event.currentTarget.scrollTop >= 58;
+    setProfileTopbarVisible(current => current === nextVisible ? current : nextVisible);
+  }
+
+  function openNote(noteId: string) {
+    mainScrollTopRef.current = mainScrollRef.current?.scrollTop ?? mainScrollTopRef.current;
+    setSelectedNoteId(noteId);
+    setCommentEmojiOpen(false);
+    setCommentMentionOpen(false);
+  }
+
+  function handleShareNote(note: XiaohongshuNote) {
+    const description = (note.type === "video"
+      ? note.videoDescription || note.imageDescription
+      : note.imageDescription) || "";
+    const share = {
+      type: "xiaohongshu_note",
+      authorName: note.authorName,
+      title: getXhsPlainText(note.title),
+      body: getXhsPlainText(note.body),
+      description: getXhsPlainText(description),
+      noteType: note.type,
+      tags: note.tags,
+      imageAssetId: note.imageAssetId,
+      coverIcon: note.coverIcon,
+      tone: note.tone,
+    } satisfies ChatSharePayload;
+    window.dispatchEvent(new CustomEvent("open-mini-chat", { detail: { share } }));
+    onNotice?.("选择聊天对象后发送小红书帖子");
+  }
+
+  function getSiblingVideo(direction: "previous" | "next") {
+    if (activeVideoNoteIndex < 0) return undefined;
+    const nextIndex = direction === "previous" ? activeVideoNoteIndex - 1 : activeVideoNoteIndex + 1;
+    return videoNotes[nextIndex];
+  }
+
+  function settleVideoDrag(nextNoteId?: string) {
+    if (videoSettleTimerRef.current !== null) {
+      window.clearTimeout(videoSettleTimerRef.current);
+    }
+    videoSettleTimerRef.current = window.setTimeout(() => {
+      if (nextNoteId) setSelectedNoteId(nextNoteId);
+      setVideoDragSettling(false);
+      setVideoDragOffset(0);
+      setVideoDragDirection(null);
+      videoSettleTimerRef.current = null;
+    }, 190);
+  }
+
+  function animateSiblingVideo(direction: "previous" | "next"): boolean {
+    if (selectedNote?.type !== "video" || videoCommentsOpen) return false;
+    const nextVideo = getSiblingVideo(direction);
+    if (!nextVideo) return false;
+    setVideoDragSettling(true);
+    setVideoDragDirection(direction);
+    setVideoDragOffset(direction === "next" ? -window.innerHeight : window.innerHeight);
+    settleVideoDrag(nextVideo.id);
+    return true;
+  }
+
+  function handleVideoWheel(event: WheelEvent<HTMLDivElement>) {
+    if (videoCommentsOpen) return;
+    const absY = Math.abs(event.deltaY);
+    if (absY < 42 || absY < Math.abs(event.deltaX)) return;
+    event.preventDefault();
+    const now = Date.now();
+    if (now - videoLastWheelAtRef.current < 520) return;
+    videoLastWheelAtRef.current = now;
+    animateSiblingVideo(event.deltaY > 0 ? "next" : "previous");
+  }
+
+  function handleVideoTouchStart(event: TouchEvent<HTMLDivElement>) {
+    if (videoCommentsOpen) return;
+    if (videoSettleTimerRef.current !== null) {
+      window.clearTimeout(videoSettleTimerRef.current);
+      videoSettleTimerRef.current = null;
+    }
+    setVideoDragSettling(false);
+    setVideoDragOffset(0);
+    setVideoDragDirection(null);
+    const touch = event.touches[0];
+    videoSwipeStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }
+
+  function handleVideoTouchMove(event: TouchEvent<HTMLDivElement>) {
+    if (videoCommentsOpen) return;
+    const start = videoSwipeStartRef.current;
+    const touch = event.touches[0];
+    if (!start || !touch) return;
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    const absY = Math.abs(deltaY);
+    if (absY < 2 || absY < Math.abs(deltaX) * 1.12) return;
+    const direction = deltaY < 0 ? "next" : "previous";
+    const nextVideo = getSiblingVideo(direction);
+    if (!nextVideo) {
+      setVideoDragOffset(0);
+      setVideoDragDirection(null);
+      return;
+    }
+    event.preventDefault();
+    setVideoDragSettling(false);
+    setVideoDragDirection(direction);
+    setVideoDragOffset(deltaY);
+  }
+
+  function handleVideoTouchEnd(event: TouchEvent<HTMLDivElement>) {
+    if (videoCommentsOpen) return;
+    const start = videoSwipeStartRef.current;
+    videoSwipeStartRef.current = null;
+    const touch = event.changedTouches[0];
+    if (!start || !touch) return;
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    const absY = Math.abs(deltaY);
+    if (absY < 56 || absY < Math.abs(deltaX) * 1.15) {
+      setVideoDragSettling(true);
+      setVideoDragOffset(0);
+      settleVideoDrag();
+      return;
+    }
+    const direction = deltaY < 0 ? "next" : "previous";
+    const nextVideo = getSiblingVideo(direction);
+    if (!nextVideo) {
+      setVideoDragSettling(true);
+      setVideoDragOffset(0);
+      settleVideoDrag();
+      return;
+    }
+    setVideoDragSettling(true);
+    setVideoDragDirection(direction);
+    setVideoDragOffset(direction === "next" ? -window.innerHeight : window.innerHeight);
+    settleVideoDrag(nextVideo.id);
+  }
+
+  function renderVideoMovingLayer(note: XiaohongshuNote, style: CSSProperties, preview = false) {
+    const account = makeAccountFromNote(note);
+    const following = isFollowingAccount(account);
+    const showCaptionControls = !preview && note.id === selectedNote?.id;
+    return (
+      <div className={`cp-xhs-video-moving-layer${preview ? " cp-xhs-video-moving-layer--preview" : ""}`} style={style}>
+        <main className="cp-xhs-video-stage">
+          <div className={`cp-xhs-video-frame cp-xhs-cover--${note.tone}`}>
+            {note.imageAssetId && imageMap[note.imageAssetId] ? (
+              <img className="xhs-video-real-image" src={imageMap[note.imageAssetId]} alt="" />
+            ) : note.videoDescription?.trim() || note.imageDescription?.trim() ? (
+              <div className="cp-xhs-video-frame-text">
+                <CheckPhoneBilingualText
+                  text={note.videoDescription || note.imageDescription || ""}
+                  tone="light"
+                  collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+                />
+              </div>
+            ) : null}
+          </div>
+
+          <section className="cp-xhs-video-meta">
+            <div className="cp-xhs-video-author-row">
+              <XhsAvatar className="cp-xhs-video-author-avatar" src={getNoteAvatar(note)} name={note.authorName} />
+              <strong>{note.authorName}</strong>
+              {account ? (
+                <button
+                  type="button"
+                  className={following ? "is-following" : ""}
+                  onClick={() => handleToggleFollowAuthor(note)}
+                >
+                  {following ? "已关注" : "关注"}
+                </button>
+              ) : null}
+              <time>{formatTime(note.createdAt)}</time>
+              <button
+                type="button"
+                className="xhs-delete-note-btn xhs-video-delete-note-btn"
+                onClick={() => requestDeleteNote(note)}
+                aria-label="删除帖子"
+              >
+                <Trash2 size={14} strokeWidth={2.1} />
+                删除
+              </button>
+            </div>
+            <h3>
+              <CheckPhoneBilingualText
+                text={note.title}
+                tone="light"
+                collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+              />
+            </h3>
+            <div className="cp-xhs-video-caption-wrap">
+              {showCaptionControls ? (
+                <div
+                  ref={videoCaptionMeasureRef}
+                  aria-hidden="true"
+                  className="cp-xhs-video-caption-measure"
+                />
+              ) : null}
+              <p className={!videoCaptionExpanded || preview ? "is-collapsed" : ""}>
+                <CheckPhoneBilingualText
+                  text={showCaptionControls && videoCaptionCanExpand && !videoCaptionExpanded
+                    ? `${collapsedVideoCaption}...`
+                    : note.body}
+                  tone="light"
+                  collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+                />
+                {showCaptionControls && videoCaptionCanExpand ? (
+                  <>
+                    {"  "}
+                    <button
+                      type="button"
+                      className="cp-xhs-video-caption-toggle"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setVideoCaptionExpanded((current) => !current);
+                      }}
+                      onTouchStart={(event) => event.stopPropagation()}
+                      onTouchEnd={(event) => event.stopPropagation()}
+                    >
+                      {videoCaptionExpanded ? "收起" : "展开"}
+                    </button>
+                  </>
+                ) : null}
+              </p>
+            </div>
+            {note.tags.length > 0 ? (
+              <div className="cp-xhs-video-tags">
+                {note.tags.map(tag => <em key={tag}>#{tag}</em>)}
+              </div>
+            ) : null}
+            <div className="cp-xhs-video-progress" aria-hidden="true" />
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  function renderWaterfall(columns: [XiaohongshuNote[], XiaohongshuNote[]], options: { showGenerateButton?: boolean; hideCharacterTextImages?: boolean } = {}) {
+    if (columns[0].length + columns[1].length === 0) {
+      return (
+        <div className="cp-xhs-status cp-empty-copy">
+          <p>暂无小红书内容</p>
+          <span>生成首页、附近、视频和角色互动</span>
+          {options.showGenerateButton ? (
+            <button
+              type="button"
+              className="xhs-empty-generate-btn"
+              onClick={handleGenerateHomeContent}
+              disabled={busy !== "idle"}
+            >
+              {busy === "npc-feed" || busy === "character-activity" ? "正在生成" : "生成小红书内容"}
+            </button>
+          ) : null}
+        </div>
+      );
+    }
+    return (
+      <div className="cp-xhs-waterfall-grid">
+        <div className="cp-xhs-waterfall-column">
+          {columns[0].map(note => (
+            <NoteCard
+              key={note.id}
+              note={note}
+              imageMap={imageMap}
+              avatarSrc={getNoteAvatar(note)}
+              hideTextImageDescription={options.hideCharacterTextImages && note.source === "character" && note.type === "post"}
+              collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+              onOpen={() => openNote(note.id)}
+            />
+          ))}
+        </div>
+        <div className="cp-xhs-waterfall-column">
+          {columns[1].map(note => (
+            <NoteCard
+              key={note.id}
+              note={note}
+              imageMap={imageMap}
+              avatarSrc={getNoteAvatar(note)}
+              hideTextImageDescription={options.hideCharacterTextImages && note.source === "character" && note.type === "post"}
+              collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+              onOpen={() => openNote(note.id)}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <section className="xhs-app cp-xhs-module">
+      {selectedTab !== "profile" && !selectedNote && !selectedDmThread ? (
+        <header className="cp-xhs-appbar xhs-appbar">
+          <button
+            type="button"
+            className="cp-float-back"
+            onClick={isMessageSubpage ? () => {
+              setMessagePanel(null);
+              setSelectedDmThreadId(null);
+            } : requestClose}
+            aria-label={isMessageSubpage ? "返回消息" : "返回桌面"}
+          >
+            <ChevronLeft size={24} strokeWidth={2} />
+          </button>
+          <div className="cp-xhs-header-stack">
+            {isMessageSubpage ? (
+              <div className="cp-xhs-header-title is-active">{selectedMessagePanelTitle}</div>
+            ) : selectedTab === "home" ? (
+              <>
+                {HOME_FEED_TABS.map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={`cp-xhs-header-title ${homeFeedTab === tab.id ? "is-active" : ""}`}
+                    onClick={() => setHomeFeedTab(tab.id)}
+                    aria-current={homeFeedTab === tab.id ? "page" : undefined}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </>
+            ) : (
+              <div className="cp-xhs-header-title is-active">
+                {selectedTab === "video" ? "附近" : selectedTab === "messages" ? "消息" : "发布"}
+              </div>
+            )}
+          </div>
+          {!isMessageSubpage ? <div className="cp-appbar-actions">
+            <button
+              type="button"
+              className="cp-float-refresh xhs-icon-action xhs-icon-action--refresh"
+              onClick={() => requestFeedAction("refresh")}
+              disabled={busy !== "idle"}
+              aria-label="刷新小红书内容"
+            >
+              <RotateCw size={18} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className="cp-float-refresh xhs-icon-action xhs-icon-action--clear"
+              onClick={() => requestFeedAction("clear")}
+              disabled={busy !== "idle" || state.notes.length === 0}
+              aria-label="清空小红书内容"
+            >
+              <Trash2 size={17} strokeWidth={1.8} />
+            </button>
+          </div> : <div className="cp-appbar-actions" />}
+        </header>
+      ) : null}
+
+      {busy !== "idle" ? (
+        <div className="cp-refresh-indicator cp-refresh-indicator--floating" aria-live="polite">
+          <span className="cp-refresh-indicator-text">
+            {busy === "npc-feed" ? "正在生成帖子内容" : busy === "character-activity" ? "正在生成角色互动内容" : busy === "publish" ? "正在发布笔记" : busy === "comment-reply" || busy === "mention-reply" ? "正在生成回复内容" : busy === "dm-reply" ? "正在生成私信回复" : "正在生成互动内容"}
+          </span>
+          <span className="cp-refresh-indicator-dots" aria-hidden="true">
+            <i></i><i></i><i></i>
+          </span>
+        </div>
+      ) : null}
+
+      {error ? (
+        <CheckPhoneDebugErrorCard
+          title={debugErrorTitle}
+          error={error}
+          debugParseError={debugParseError}
+          debugRawOutput={debugRawOutput}
+        />
+      ) : null}
+
+      <main className="cp-xhs-body">
+        {selectedDmThread ? (
+          <div className="cp-xhs-thread-screen xhs-dm-thread-screen">
+            <header className="cp-xhs-thread-appbar">
+              <button type="button" className="cp-xhs-thread-nav-button" onClick={() => setSelectedDmThreadId(null)} aria-label="返回消息">
+                <ChevronLeft size={26} strokeWidth={2.4} />
+              </button>
+              <div className="cp-xhs-thread-title-block">
+                <XhsAvatar
+                  className="cp-xhs-thread-avatar cp-xhs-thread-avatar--header"
+                  src={getNotificationAvatar(selectedDmThread.actorName, selectedDmThread.id)}
+                  name={selectedDmThread.actorName}
+                />
+                <strong>{selectedDmThread.actorName}</strong>
+              </div>
+              <button type="button" className="cp-xhs-thread-nav-button" aria-label="更多">
+                <MoreHorizontal size={27} strokeWidth={2.4} />
+              </button>
+            </header>
+
+            <div className="cp-xhs-thread-messages">
+              <div className="cp-xhs-chat-stack">
+                {selectedDmThread.notifications.map((notice, index) => {
+                  const previous = selectedDmThread.notifications[index - 1];
+                  const showTime = !previous || formatTime(previous.createdAt) !== formatTime(notice.createdAt);
+                  const outgoing = notice.direction === "outgoing";
+                  return (
+                    <div key={notice.id} className="cp-xhs-chat-message-block">
+                      {showTime ? <time className="cp-xhs-chat-time">{formatTime(notice.createdAt)}</time> : null}
+                      <div className={`cp-xhs-chat-row ${outgoing ? "is-outgoing" : "is-incoming"}`}>
+                        {!outgoing ? (
+                          <XhsAvatar
+                            className="cp-xhs-chat-avatar"
+                            src={getNotificationAvatar(notice.actorName, notice.id)}
+                            name={notice.actorName}
+                          />
+                        ) : null}
+                        <div className="cp-xhs-chat-content">
+                          <p>
+                            <CheckPhoneBilingualText
+                              text={notice.text}
+                              tone="xiaohongshu"
+                              variant="inline"
+                              collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+                            />
+                          </p>
+                        </div>
+                        {outgoing ? (
+                          <XhsAvatar
+                            className="cp-xhs-chat-avatar cp-xhs-chat-avatar--me"
+                            src={userAvatar}
+                            name={state.profile.nickname}
+                          />
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="cp-xhs-thread-composer">
+              {dmEmojiOpen ? (
+                <div className="xhs-dm-emoji-panel">
+                  {XHS_DM_EMOJIS.map(emoji => (
+                    <button key={emoji} type="button" onClick={() => setDmDraft(prev => `${prev}${emoji}`)}>{emoji}</button>
+                  ))}
+                </div>
+              ) : null}
+              <div className="cp-xhs-thread-inputbar">
+                <button type="button" aria-label="表情" className={dmEmojiOpen ? "is-active" : ""} onClick={() => setDmEmojiOpen(prev => !prev)}>
+                  <Smile size={24} strokeWidth={1.8} />
+                </button>
+                <input
+                  className="cp-xhs-thread-input-field"
+                  value={dmDraft}
+                  onChange={event => setDmDraft(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      handleSendDmMessage(selectedDmThread);
+                    }
+                  }}
+                  placeholder="发消息..."
+                />
+                <button type="button" className="xhs-dm-generate-btn" aria-label="生成回复" disabled={busy !== "idle"} onClick={() => handleGenerateDmReply(selectedDmThread)}>
+                  {busy === "dm-reply" ? <Loader2 className="cp-spin" size={21} /> : <Sparkles size={22} strokeWidth={1.8} />}
+                </button>
+                <button type="button" aria-label="发送" disabled={busy !== "idle" || !dmDraft.trim()} onClick={() => handleSendDmMessage(selectedDmThread)}>
+                  <Send size={22} strokeWidth={1.8} />
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : selectedNote ? selectedNote.type === "video" ? (
+          <div
+            className={`cp-xhs-video-detail-screen xhs-video-detail-screen${videoCommentsOpen ? " is-comments-open" : ""}`}
+            onWheel={handleVideoWheel}
+            onTouchStart={handleVideoTouchStart}
+            onTouchMove={handleVideoTouchMove}
+            onTouchEnd={handleVideoTouchEnd}
+            onTouchCancel={handleVideoTouchEnd}
+          >
+            <header className="cp-xhs-video-detail-topbar">
+              <button type="button" onClick={() => setSelectedNoteId(null)} aria-label="返回">
+                <ChevronLeft size={26} strokeWidth={2} />
+              </button>
+              <button type="button" aria-label="更多视频">
+                <span className="cp-xhs-video-stack-icon" aria-hidden="true" />
+              </button>
+              <div className="cp-xhs-video-topbar-spacer" />
+              <button type="button" aria-label="搜索">
+                <Search size={22} strokeWidth={2.2} />
+              </button>
+              <button type="button" aria-label="分享" onClick={() => handleShareNote(selectedNote)}>
+                <ShareFat size={23} weight="regular" />
+              </button>
+            </header>
+
+            {videoPreviewNote && videoPreviewStyle ? renderVideoMovingLayer(videoPreviewNote, videoPreviewStyle, true) : null}
+            {renderVideoMovingLayer(selectedNote, videoMovableStyle)}
+
+            <footer className="cp-xhs-video-actions xhs-video-actions">
+              <button type="button" className="cp-xhs-video-input xhs-video-input-button" onClick={() => setVideoCommentsOpen(true)}>
+                说点什么...
+              </button>
+              <button type="button" className={`cp-xhs-video-action ${selectedNote.liked ? "is-active" : ""}`} onClick={() => handleToggleLike(selectedNote)} aria-label="点赞">
+                <Heart size={24} strokeWidth={2.1} fill={selectedNote.liked ? "currentColor" : "none"} />
+                <span>{formatCount(selectedNote.likeCount)}</span>
+              </button>
+              <button type="button" className={`cp-xhs-video-action ${selectedNote.saved ? "is-active" : ""}`} onClick={() => handleToggleSave(selectedNote)} aria-label="收藏">
+                <Bookmark size={24} strokeWidth={2.1} fill={selectedNote.saved ? "currentColor" : "none"} />
+                <span>{formatCount(selectedNote.saveCount)}</span>
+              </button>
+              <button type="button" className="cp-xhs-video-action" onClick={() => setVideoCommentsOpen(true)} aria-label="评论">
+                <MessageCircle size={24} strokeWidth={2.1} />
+                <span>{formatCount(selectedNote.commentCount)}</span>
+              </button>
+            </footer>
+
+            {videoCommentsOpen ? (
+              <div className="cp-xhs-video-comments-backdrop" onClick={() => setVideoCommentsOpen(false)}>
+                <section className="cp-xhs-video-comments-sheet xhs-video-comments-sheet" onClick={event => event.stopPropagation()}>
+                  <div className="cp-xhs-video-comments-handle" aria-hidden="true" />
+                  <header>
+                    <strong>评论 {formatCount(selectedNote.commentCount)}</strong>
+                    <button type="button" onClick={() => setVideoCommentsOpen(false)} aria-label="关闭评论">×</button>
+                  </header>
+                  <div className="cp-xhs-comment-list xhs-video-comment-list">
+                    <CommentList
+                      comments={selectedNote.comments}
+                      getAvatar={getCommentAvatar}
+                      onReply={comment => setReplyTarget(comment)}
+                      onDeleteComment={requestDeleteComment}
+                      onVoteComment={handleVoteComment}
+                      collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+                    />
+                    <button
+                      type="button"
+                      className="xhs-load-comments-btn"
+                      onClick={() => void handleLoadMoreComments(selectedNote)}
+                      disabled={busy !== "idle"}
+                    >
+                      {busy === "more-comments" ? <Loader2 className="cp-spin" size={15} /> : null}
+                      {busy === "more-comments" ? "加载中" : "加载更多评论"}
+                    </button>
+                  </div>
+                  <div className={`xhs-video-comment-composer ${commentComposerExpanded ? "is-expanded" : ""}`}>
+                    {replyTarget && replyTarget.noteId === selectedNote.id ? (
+                      <div className="xhs-reply-target">
+                        <span>回复 {replyTarget.authorName}</span>
+                        <button type="button" onClick={() => setReplyTarget(null)}>取消</button>
+                      </div>
+                    ) : null}
+                    <div className="xhs-comment-input-row">
+                      <textarea
+                        value={commentDraft}
+                        onChange={event => setCommentDraft(event.target.value)}
+                        onFocus={() => setCommentComposerFocused(true)}
+                        onBlur={() => window.setTimeout(() => setCommentComposerFocused(false), 120)}
+                        placeholder={replyTarget ? "写回复" : "写评论"}
+                        rows={commentComposerExpanded ? 3 : 1}
+                      />
+                      {!commentComposerExpanded ? (
+                        <button type="button" onClick={handleSubmitUserComment} disabled={busy !== "idle" || !commentDraft.trim()}>
+                          {busy === "comment-reply" || busy === "mention-reply" ? <Loader2 className="cp-spin" size={15} /> : null}
+                          发送
+                        </button>
+                      ) : null}
+                    </div>
+                    {commentComposerExpanded ? commentToolbar : null}
+                  </div>
+                </section>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div ref={detailScrollRef} className="cp-xhs-scroll cp-xhs-scroll--detail xhs-detail-page">
+            <div className="cp-xhs-note-detail-header">
+              <button type="button" className="cp-xhs-detail-back" onClick={() => setSelectedNoteId(null)} aria-label="返回">
+                <ChevronLeft size={24} strokeWidth={2.1} />
+              </button>
+              <div className="cp-xhs-detail-author-info">
+                <XhsAvatar className="cp-xhs-detail-avatar" src={getNoteAvatar(selectedNote)} name={selectedNote.authorName} />
+                <span className="cp-xhs-detail-name">{selectedNote.authorName}</span>
+              </div>
+              {selectedAuthorAccount ? (
+                <button
+                  type="button"
+                  className={`cp-xhs-detail-follow ${selectedAuthorFollowing ? "is-following" : ""}`}
+                  onClick={() => handleToggleFollowAuthor(selectedNote)}
+                >
+                  {selectedAuthorFollowing ? "已关注" : "关注"}
+                </button>
+              ) : null}
+              <button type="button" className="cp-xhs-detail-share" aria-label="分享" onClick={() => handleShareNote(selectedNote)}>
+                <ShareFat size={25} weight="regular" />
+              </button>
+            </div>
+            <article className="cp-xhs-note-detail xhs-note-detail-page">
+              <div className="xhs-note-detail-media">
+                <NoteImage
+                  note={selectedNote}
+                  imageMap={imageMap}
+                  collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+                />
+              </div>
+              <div className="cp-xhs-note-detail-card">
+                <h3>
+                  <CheckPhoneBilingualText
+                    text={selectedNote.title}
+                    tone="xiaohongshu"
+                    collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+                  />
+                </h3>
+                <p className="cp-xhs-note-detail-body">
+                  <CheckPhoneBilingualText
+                    text={selectedNote.body}
+                    tone="xiaohongshu"
+                    collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+                  />
+                </p>
+                {selectedNote.tags.length ? (
+                  <div className="cp-xhs-note-detail-tags">
+                    {selectedNote.tags.map(tag => <em key={tag}>#{tag}</em>)}
+                  </div>
+                ) : null}
+                <div className="xhs-note-detail-meta-row">
+                  <div className="cp-xhs-note-detail-time">{formatTime(selectedNote.createdAt)}</div>
+                  <button
+                    type="button"
+                    className="xhs-delete-note-btn"
+                    onClick={() => requestDeleteNote(selectedNote)}
+                    aria-label="删除帖子"
+                  >
+                    <Trash2 size={14} strokeWidth={2.1} />
+                    删除
+                  </button>
+                </div>
+              </div>
+              <div className="cp-xhs-comment-section xhs-detail-comment-section">
+                <div className="cp-xhs-comment-count">共 {formatCount(selectedNote.commentCount)} 条评论</div>
+                <div className="cp-xhs-comment-list">
+                  <CommentList
+                    comments={selectedNote.comments}
+                    getAvatar={getCommentAvatar}
+                    onReply={comment => setReplyTarget(comment)}
+                    onDeleteComment={requestDeleteComment}
+                    onVoteComment={handleVoteComment}
+                    collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+                  />
+                  <button
+                    type="button"
+                    className="xhs-load-comments-btn"
+                    onClick={() => void handleLoadMoreComments(selectedNote)}
+                    disabled={busy !== "idle"}
+                  >
+                    {busy === "more-comments" ? <Loader2 className="cp-spin" size={15} /> : null}
+                    {busy === "more-comments" ? "加载中" : "加载更多评论"}
+                  </button>
+                </div>
+              </div>
+            </article>
+            <div className={`cp-xhs-detail-bottom-bar xhs-detail-bottom-bar ${commentComposerExpanded ? "is-expanded" : ""}`}>
+              <div className="xhs-detail-comment-stack">
+                {replyTarget && replyTarget.noteId === selectedNote.id ? (
+                  <div className="xhs-reply-target xhs-detail-reply-target">
+                    <span>回复 {replyTarget.authorName}</span>
+                    <button type="button" onClick={() => setReplyTarget(null)}>取消</button>
+                  </div>
+                ) : null}
+                <div className="cp-xhs-input-box xhs-detail-input-box">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path></svg>
+                  <textarea
+                    value={commentDraft}
+                    onChange={event => setCommentDraft(event.target.value)}
+                    onFocus={() => setCommentComposerFocused(true)}
+                    onBlur={() => window.setTimeout(() => setCommentComposerFocused(false), 120)}
+                    placeholder={replyTarget ? "写回复" : "说点什么..."}
+                    rows={commentComposerExpanded ? 3 : 1}
+                  />
+                </div>
+                {commentComposerExpanded ? commentToolbar : null}
+              </div>
+              {!commentComposerExpanded && commentDraft.trim() ? (
+                <button type="button" className="xhs-detail-send-btn" onClick={handleSubmitUserComment} disabled={busy !== "idle"}>
+                  {busy === "comment-reply" || busy === "mention-reply" ? <Loader2 className="cp-spin" size={15} /> : "发送"}
+                </button>
+              ) : null}
+              {!commentComposerExpanded ? <div className="cp-xhs-action-icons">
+                <button type="button" className={`cp-xhs-action-btn ${selectedNote.liked ? "is-liked" : ""}`} onClick={() => handleToggleLike(selectedNote)} aria-label="点赞">
+                  <Heart size={24} strokeWidth={1.72} fill={selectedNote.liked ? "currentColor" : "none"} />
+                  <span>{formatCount(selectedNote.likeCount)}</span>
+                </button>
+                <button type="button" className={`cp-xhs-action-btn ${selectedNote.saved ? "is-saved" : ""}`} onClick={() => handleToggleSave(selectedNote)} aria-label="收藏">
+                  <Bookmark size={24} strokeWidth={1.72} fill={selectedNote.saved ? "currentColor" : "none"} />
+                  <span>{formatCount(selectedNote.saveCount)}</span>
+                </button>
+                <button type="button" className="cp-xhs-action-btn" aria-label="评论">
+                  <MessageCircle size={24} strokeWidth={1.72} />
+                  <span>{formatCount(selectedNote.commentCount)}</span>
+                </button>
+              </div> : null}
+            </div>
+          </div>
+        ) : (
+        <div ref={mainScrollRef} className={`cp-xhs-scroll ${selectedTab === "profile" ? "cp-xhs-scroll--profile" : ""}`} onScroll={handleMainScroll}>
+          {selectedTab === "home" ? (
+            <section className="cp-xhs-home">{renderWaterfall(homeColumns, { showGenerateButton: true, hideCharacterTextImages: true })}</section>
+          ) : null}
+
+          {selectedTab === "video" ? (
+            <section className="cp-xhs-home">{renderWaterfall(nearbyColumns, { showGenerateButton: true })}</section>
+          ) : null}
+
+          {selectedTab === "messages" ? (
+            messagePanel ? (
+            <section className="cp-xhs-panel cp-xhs-message-page xhs-message-detail-page">
+              <div className="xhs-message-detail-list">
+                {selectedMessageNotifications.length === 0 ? (
+                  <div className="cp-xhs-mini-empty">暂无{selectedMessagePanelLabel}通知</div>
+                ) : selectedMessageNotifications.map((notice, index) => (
+                  <button
+                    key={notice.id}
+                    type="button"
+                    className="xhs-message-detail-card"
+                    onClick={() => notice.noteId && openNote(notice.noteId)}
+                  >
+                    <XhsAvatar
+                      className={`xhs-message-detail-avatar cp-xhs-thread-avatar--tone-${(index % 6) + 1}`}
+                      src={getNotificationAvatar(notice.actorName, notice.id)}
+                      name={notice.actorName}
+                    />
+                    <div className="xhs-message-detail-copy">
+                      <div>
+                        <strong>{notificationActorLabel(notice)}</strong>
+                        {notice.type === "follow" ? <em>你的粉丝</em> : null}
+                      </div>
+                      <span>{formatNotificationAction(notice)} <time>{formatTime(notice.createdAt)}</time></span>
+                      {notice.type === "comment" ? (
+                        <p>
+                          <CheckPhoneBilingualText
+                            text={formatNotificationPreview(notice)}
+                            tone="xiaohongshu"
+                            variant="inline"
+                            collapseBilingualTranslation={state.settings.collapseBilingualTranslation}
+                          />
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="xhs-message-detail-thumb">
+                      {renderNotificationThumbnail(notice)}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+            ) : (
+            <section className="cp-xhs-panel cp-xhs-message-page xhs-message-page">
+              <div className="cp-xhs-message-overview">
+                {([
+                  { id: "engagement", label: "点赞和收藏", count: engagementUnreadCount, icon: "heart", tone: "heart" },
+                  { id: "follow", label: "新增关注", count: followUnreadCount, icon: "user", tone: "follow" },
+                  { id: "comment", label: "评论", count: commentUnreadCount, icon: "chat", tone: "chat" },
+                ] as const).map(panel => (
+                  <button
+                    key={panel.id}
+                    type="button"
+                    className="cp-xhs-overview-card"
+                    onClick={() => handleOpenMessagePanel(panel.id)}
+                  >
+                    <div className="cp-xhs-overview-icon-wrapper">
+                      <div className={`cp-xhs-overview-icon cp-xhs-overview-icon--${panel.tone}`}>
+                        <XiaohongshuOverviewGlyph type={panel.icon} />
+                      </div>
+                      {panel.count > 0 ? <span className="cp-xhs-overview-badge">{formatBadgeCount(panel.count)}</span> : null}
+                    </div>
+                    <span>{panel.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="xhs-message-section-title">
+                <strong>私信</strong>
+                {dmThreads.length > 0 ? <span>{dmThreads.length} 个对话</span> : null}
+              </div>
+              <div className="cp-xhs-thread-list">
+                {dmThreads.length === 0 ? <div className="cp-xhs-mini-empty">暂无私信</div> : null}
+                {dmThreads.map((thread, index) => (
+                  <button key={thread.id} type="button" className="cp-xhs-thread-card" onClick={() => handleOpenDmThread(thread)}>
+                    <XhsAvatar
+                      className={`cp-xhs-thread-avatar cp-xhs-thread-avatar--tone-${(index % 6) + 1}`}
+                      src={getNotificationAvatar(thread.actorName, thread.id)}
+                      name={thread.actorName}
+                    />
+                    <div className="cp-xhs-thread-meta">
+                      <div className="cp-xhs-thread-text">
+                        <span className="cp-xhs-thread-name">{thread.actorName}</span>
+                        <span className="cp-xhs-thread-preview">{getXhsPlainText(thread.latest.text)}</span>
+                      </div>
+                      <div className="cp-xhs-thread-status">
+                        <time className="cp-xhs-thread-time">{formatTime(thread.latest.createdAt)}</time>
+                        {thread.unreadCount > 0 ? <span className="cp-xhs-thread-unread-badge">{formatBadgeCount(thread.unreadCount)}</span> : <span className="cp-xhs-thread-spacer" />}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+            )
+          ) : null}
+
+          {selectedTab === "profile" ? (
+            <section className="cp-xhs-profile xhs-profile">
+              <div className={`cp-xhs-profile-topbar ${profileTopbarVisible ? "is-visible" : ""}`}>
+                <button type="button" onClick={requestClose} aria-label="返回桌面">
+                  <ChevronLeft size={24} strokeWidth={2.4} />
+                </button>
+                <div>
+                  <button type="button" onClick={() => setSettingsOpen(true)} aria-label="设置">
+                    <MoreHorizontal size={22} strokeWidth={1.5} />
+                  </button>
+                </div>
+              </div>
+              <div className="cp-xhs-profile-hero">
+                <button
+                  type="button"
+                  className="cp-xhs-profile-cover"
+                  style={profileCoverStyle}
+                  aria-label="更换主页背景图"
+                  onClick={() => profileCoverFileRef.current?.click()}
+                />
+                <input
+                  ref={profileCoverFileRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={handleProfileCoverChange}
+                />
+                <div className="cp-xhs-profile-main">
+                  <div className="cp-xhs-profile-avatar-wrap">
+                    <XhsAvatar className="cp-xhs-profile-avatar" src={userAvatar} name={state.profile.nickname} />
+                  </div>
+                  <div className="cp-xhs-profile-meta">
+                    <h3>{state.profile.nickname}<ChevronDown size={16} strokeWidth={2.3} /></h3>
+                    <span>小红书号：{state.profile.handle}</span>
+                    <span>IP 属地：{state.profile.ipLocation}</span>
+                  </div>
+                </div>
+                <div className="cp-xhs-profile-bio">
+                  <p>{state.profile.signature}</p>
+                  <em className={getGenderClassName(state.profile.gender)}>{state.profile.gender || "♀"}</em>
+                </div>
+                <div className="cp-xhs-profile-actions">
+                  <div className="cp-xhs-profile-stats">
+                    <div><strong>{formatCount(profileStats.followingCount)}</strong><span>关注</span></div>
+                    <div><strong>{formatCount(profileStats.followerCount)}</strong><span>粉丝</span></div>
+                    <div><strong>{formatCount(profileStats.likedAndSavedCount)}</strong><span>获赞与收藏</span></div>
+                  </div>
+                  <button type="button" className="cp-xhs-profile-edit" onClick={() => { setProfileDraft(state.profile); setProfileOpen(true); }}>编辑资料</button>
+                  <button type="button" className="cp-xhs-profile-settings" aria-label="Profile settings" onClick={() => setSettingsOpen(true)}>
+                    <MoreHorizontal size={22} strokeWidth={1.5} />
+                  </button>
+                </div>
+                <div className="cp-xhs-profile-tools">
+                  <div><strong>创作灵感</strong><span>学创作找灵感</span></div>
+                  <div><strong>RED 创作大赛</strong><span>为新生代好作品助力</span></div>
+                  <div><strong>浏览记录</strong><span>看过的笔记</span></div>
+                </div>
+              </div>
+              <div className="cp-xhs-profile-content">
+                <div className="cp-xhs-profile-tabs">
+                  {PROFILE_TABS.map(tab => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={profileTab === tab.id ? "is-active" : ""}
+                      onClick={() => setProfileTab(tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                  <Search size={20} strokeWidth={1.55} />
+                </div>
+                {renderWaterfall(profileColumns)}
+              </div>
+            </section>
+          ) : null}
+        </div>
+        )}
+      </main>
+
+      {!selectedNote && !isMessageSubpage ? <nav className="cp-xhs-tabbar xhs-tabbar" aria-label="小红书导航">
+        {TABS.map((tab) => {
+          if (tab.id === "publish") {
+            return (
+              <button key={tab.id} type="button" className="cp-xhs-tab-publish" onClick={() => setComposeOpen(true)} aria-label="发布">
+                <div className="cp-xhs-tab-publish-inner"><Plus size={20} strokeWidth={3} /></div>
+              </button>
+            );
+          }
+          const active = selectedTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              className={`cp-xhs-tab ${active ? "is-active" : ""}`}
+              onClick={() => setSelectedTab(tab.id)}
+            >
+              <div className="cp-xhs-tab-inner">
+                <span>{tab.label}</span>
+                {tab.id === "messages" && unreadCount > 0 ? (
+                  <span className="cp-xhs-tab-badge">{unreadCount > 99 ? "99+" : unreadCount}</span>
+                ) : null}
+              </div>
+            </button>
+          );
+        })}
+      </nav> : null}
+
+      {composeOpen ? (
+        <div className="xhs-modal-backdrop" onClick={() => setComposeOpen(false)}>
+          <section className="xhs-publish-sheet" onClick={event => event.stopPropagation()}>
+            <header>
+              <strong>发布新笔记</strong>
+              <button type="button" className="xhs-sheet-close-btn" onClick={() => setComposeOpen(false)} aria-label="关闭">×</button>
+            </header>
+            <div className="xhs-publish-content">
+              <div className="xhs-publish-left">
+                {draft.image?.dataUrl === undefined && draft.image?.description === undefined ? (
+                  <div className="xhs-image-upload-area">
+                    <div className="xhs-publish-placeholder">
+                      <ImagePlus size={42} strokeWidth={1.5} color="#bbb" />
+                      <div className="xhs-placeholder-actions">
+                        <button type="button" onClick={() => fileRef.current?.click()}>上传图片</button>
+                        <button type="button" onClick={() => setDraft(prev => ({ ...prev, image: { ...prev.image, description: "" } }))}>描述图片</button>
+                      </div>
+                    </div>
+                    <input ref={fileRef} type="file" accept="image/*" hidden onChange={handleImageChange} />
+                  </div>
+                ) : draft.image?.dataUrl ? (
+                  <>
+                    <div
+                      className="xhs-image-upload-area is-image-preview"
+                      style={getImageFrameStyle(draft.image.width, draft.image.height)}
+                      onClick={() => fileRef.current?.click()}
+                    >
+                      <img src={draft.image.dataUrl} alt="Preview" className="xhs-publish-preview-img" />
+                      <input ref={fileRef} type="file" accept="image/*" hidden onChange={handleImageChange} />
+                    </div>
+                    <button type="button" className="xhs-upload-change-btn" onClick={() => setDraft(prev => ({ ...prev, image: {} }))}>
+                      取消并重新选择
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="xhs-image-upload-area is-text-mode">
+                      <div className="xhs-text-image-preview">
+                        {draft.image.description?.trim() || "在此区域下方输入描述\n即可生成文字图片"}
+                      </div>
+                    </div>
+                    <div className="xhs-publish-field">
+                      <label>文字图片内容</label>
+                      <textarea
+                        placeholder="输入文字描述..."
+                        value={draft.image.description || ""}
+                        onChange={event => setDraft(prev => ({ ...prev, image: { ...prev.image, description: event.target.value } }))}
+                        autoFocus
+                      />
+                    </div>
+                    <button type="button" className="xhs-upload-change-btn" onClick={() => setDraft(prev => ({ ...prev, image: {} }))}>
+                      取消并重新选择
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="xhs-publish-right">
+                <input
+                  className="xhs-publish-title-input"
+                  placeholder="填写标题会有更多赞哦~"
+                  value={draft.title}
+                  onChange={event => setDraft(prev => ({ ...prev, title: event.target.value }))}
+                />
+                <textarea
+                  className="xhs-publish-body-input"
+                  placeholder="添加正文，和大家分享你的见闻..."
+                  value={draft.body}
+                  onChange={event => setDraft(prev => ({ ...prev, body: event.target.value }))}
+                />
+                <div className="xhs-publish-tag-input">
+                  <span>#</span>
+                  <input
+                    value={tagInput}
+                    onChange={event => setTagInput(event.target.value)}
+                    placeholder="添加标签，用空格或逗号分隔"
+                  />
+                </div>
+                <div className="xhs-publish-actions">
+                  <button type="button" className="xhs-publish-submit-btn" onClick={handlePublish} disabled={busy !== "idle" || (!draft.title.trim() && !draft.body.trim())}>
+                    {busy === "publish" ? <Loader2 className="cp-spin" size={18} /> : <Send size={18} />}
+                    发布笔记
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
+      {settingsOpen ? (
+        <div className="xhs-modal-backdrop" onClick={() => setSettingsOpen(false)}>
+          <section
+            className="xhs-profile-edit-sheet xhs-settings-edit-sheet"
+            onClick={event => event.stopPropagation()}
+          >
+            <header className="xhs-profile-edit-header">
+              <strong>小红书设置</strong>
+              <button type="button" className="xhs-sheet-close-btn" onClick={() => setSettingsOpen(false)} aria-label="关闭">×</button>
+            </header>
+
+            <div className="xhs-profile-edit-body">
+              <div className="xhs-profile-edit-field">
+                <span className="xhs-profile-edit-section-title">INTERACTION <em>角色互动概率</em></span>
+                <input
+                  className="xhs-profile-edit-pill"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={settingsDraft.sendToCharacterProbability}
+                  placeholder="发给角色的概率 (0–100)"
+                  onChange={event => setSettingsDraft(prev => ({ ...prev, sendToCharacterProbability: Number(event.target.value) }))}
+                />
+              </div>
+
+              <div className="xhs-profile-edit-field">
+                <span className="xhs-profile-edit-section-title">TRANSLATION <em>双语翻译</em></span>
+                <div className="xhs-settings-toggle-list">
+                  <div className="xhs-settings-toggle-row">
+                    <div>
+                      <strong>双语翻译</strong>
+                      <span>角色内容</span>
+                    </div>
+                    <Toggle
+                      checked={settingsDraft.bilingualTranslationEnabled}
+                      onChange={checked => setSettingsDraft(prev => ({ ...prev, bilingualTranslationEnabled: checked }))}
+                    />
+                  </div>
+                  <div className="xhs-settings-toggle-row">
+                    <div>
+                      <strong>折叠翻译</strong>
+                      <span>默认收起</span>
+                    </div>
+                    <Toggle
+                      checked={settingsDraft.collapseBilingualTranslation}
+                      onChange={checked => setSettingsDraft(prev => ({ ...prev, collapseBilingualTranslation: checked }))}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="xhs-profile-edit-field">
+                <span className="xhs-profile-edit-section-title">PARTICIPANTS <em>参与角色</em></span>
+                <div className="xhs-settings-edit-participants">
+                  {characters.length === 0 ? (
+                    <span className="xhs-settings-edit-participants-empty">暂无角色</span>
+                  ) : (
+                    characters.map((character) => {
+                      const selected = settingsDraft.participantCharacterIds.includes(character.id);
+                      return (
+                        <button
+                          key={character.id}
+                          type="button"
+                          className={selected ? "is-selected" : ""}
+                          onClick={() => setSettingsDraft(prev => ({
+                            ...prev,
+                            participantCharacterIds: selected
+                              ? prev.participantCharacterIds.filter(id => id !== character.id)
+                              : [...prev.participantCharacterIds, character.id],
+                          }))}
+                        >
+                          <span>{character.avatar ? <img src={character.avatar} alt="" /> : character.name.slice(0, 1)}</span>
+                          <em>{character.name}</em>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="xhs-profile-edit-field">
+                <span className="xhs-profile-edit-section-title">PROMPTS <em>提示词</em></span>
+                {[
+                  { key: "npcIdentityGuardPrompt", label: "NPC身份保护", value: settingsDraft.npcIdentityGuardPrompt ?? DEFAULT_XIAOHONGSHU_SETTINGS.npcIdentityGuardPrompt, onChange: (v: string) => setSettingsDraft(prev => ({ ...prev, npcIdentityGuardPrompt: v })) },
+                  { key: "npcFeedPrompt", label: "帖子生成", value: settingsDraft.npcFeedPrompt, onChange: (v: string) => setSettingsDraft(prev => ({ ...prev, npcFeedPrompt: v })) },
+                  { key: "npcUserPostReactionPrompt", label: "评论用户帖子", value: settingsDraft.npcUserPostReactionPrompt, onChange: (v: string) => setSettingsDraft(prev => ({ ...prev, npcUserPostReactionPrompt: v })) },
+                  { key: "npcCommentReplyPrompt", label: "回复用户评论", value: settingsDraft.npcCommentReplyPrompt, onChange: (v: string) => setSettingsDraft(prev => ({ ...prev, npcCommentReplyPrompt: v })) },
+                  { key: "npcMoreCommentsPrompt", label: "加载更多评论", value: settingsDraft.npcMoreCommentsPrompt ?? "", onChange: (v: string) => setSettingsDraft(prev => ({ ...prev, npcMoreCommentsPrompt: v })) },
+                  { key: "npcDmReplyPrompt", label: "回复私信", value: settingsDraft.npcDmReplyPrompt ?? "", onChange: (v: string) => setSettingsDraft(prev => ({ ...prev, npcDmReplyPrompt: v })) },
+                  { key: "bilingualTranslationPrompt", label: "双语翻译", value: settingsDraft.bilingualTranslationPrompt || DEFAULT_XIAOHONGSHU_BILINGUAL_PROMPT, onChange: (v: string) => setSettingsDraft(prev => ({ ...prev, bilingualTranslationPrompt: v })) },
+                ].map(({ key, label, value, onChange }) => {
+                  const isOpen = expandedPrompts.has(key);
+                  return (
+                    <div
+                      key={key}
+                      className={`xhs-settings-edit-prompt${isOpen ? " is-open" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="xhs-settings-edit-prompt-head"
+                        onClick={() => setExpandedPrompts(prev => {
+                          const next = new Set(prev);
+                          if (next.has(key)) next.delete(key);
+                          else next.add(key);
+                          return next;
+                        })}
+                      >
+                        <span>{label}</span>
+                        <ChevronDown size={15} strokeWidth={2} />
+                      </button>
+                      {isOpen ? (
+                        <textarea
+                          className="xhs-profile-edit-pill xhs-settings-edit-prompt-textarea"
+                          value={value}
+                          onChange={event => onChange(event.target.value)}
+                        />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <footer className="xhs-profile-edit-footer">
+              <button
+                type="button"
+                className="xhs-profile-edit-footer-cancel"
+                onClick={handleResetSettingsDraft}
+              >
+                恢复默认
+              </button>
+              <button
+                type="button"
+                className="xhs-profile-edit-footer-save"
+                onClick={handleSaveSettings}
+              >
+                保存设置
+              </button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
+
+      {profileOpen ? (
+        <div className="xhs-modal-backdrop" onClick={() => setProfileOpen(false)}>
+          <section className="xhs-profile-edit-sheet" onClick={event => event.stopPropagation()}>
+            <header className="xhs-profile-edit-header">
+              <strong>编辑资料</strong>
+              <button type="button" className="xhs-sheet-close-btn" onClick={() => setProfileOpen(false)} aria-label="关闭">×</button>
+            </header>
+
+            <div className="xhs-profile-edit-body">
+              <div className="xhs-profile-edit-row-2">
+                <div className="xhs-profile-edit-field">
+                  <span className="xhs-profile-edit-section-title">NICKNAME <em>昵称</em></span>
+                  <input
+                    className="xhs-profile-edit-pill"
+                    value={profileDraft.nickname}
+                    placeholder="给自己起个名字"
+                    onChange={event => setProfileDraft(prev => ({ ...prev, nickname: event.target.value }))}
+                  />
+                </div>
+                <div className="xhs-profile-edit-field">
+                  <span className="xhs-profile-edit-section-title">ID <em>小红书号</em></span>
+                  <input
+                    className="xhs-profile-edit-pill"
+                    value={profileDraft.handle}
+                    placeholder="未设置"
+                    onChange={event => setProfileDraft(prev => ({ ...prev, handle: event.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="xhs-profile-edit-row-2">
+                <div className="xhs-profile-edit-field">
+                  <span className="xhs-profile-edit-section-title">GENDER <em>性别</em></span>
+                  <div className="xhs-profile-edit-gender">
+                    <button
+                      type="button"
+                      className={/女|♀|female/i.test(profileDraft.gender ?? "") ? "is-active" : ""}
+                      onClick={() => setProfileDraft(prev => ({ ...prev, gender: "♀" }))}
+                      aria-label="女"
+                    >
+                      ♀
+                    </button>
+                    <button
+                      type="button"
+                      className={/男|♂|male/i.test(profileDraft.gender ?? "") ? "is-active" : ""}
+                      onClick={() => setProfileDraft(prev => ({ ...prev, gender: "♂" }))}
+                      aria-label="男"
+                    >
+                      ♂
+                    </button>
+                  </div>
+                </div>
+                <div className="xhs-profile-edit-field">
+                  <span className="xhs-profile-edit-section-title">IP LOCATION <em>属地</em></span>
+                  <input
+                    className="xhs-profile-edit-pill"
+                    value={profileDraft.ipLocation}
+                    placeholder="北京"
+                    onChange={event => setProfileDraft(prev => ({ ...prev, ipLocation: event.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="xhs-profile-edit-field">
+                <span className="xhs-profile-edit-section-title">SIGNATURE <em>签名</em></span>
+                <textarea
+                  className="xhs-profile-edit-pill xhs-profile-edit-bio"
+                  value={profileDraft.signature}
+                  placeholder="说点什么..."
+                  onChange={event => setProfileDraft(prev => ({ ...prev, signature: event.target.value }))}
+                />
+              </div>
+
+            </div>
+            <footer className="xhs-profile-edit-footer">
+              <button
+                type="button"
+                className="xhs-profile-edit-footer-cancel"
+                onClick={() => setProfileOpen(false)}
+              >
+                关闭
+              </button>
+              <button
+                type="button"
+                className="xhs-profile-edit-footer-save"
+                onClick={handleSaveProfile}
+              >
+                保存
+              </button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
+
+      {deleteTarget ? (
+        <div className="xhs-modal-backdrop" onClick={() => setDeleteTarget(null)}>
+          <section className="xhs-confirm-sheet" onClick={event => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="确认删除">
+            <header>
+              <strong>{deleteTarget.type === "note" ? "删除这篇笔记？" : "删除这条评论？"}</strong>
+              <button type="button" className="xhs-sheet-close-btn" onClick={() => setDeleteTarget(null)} aria-label="关闭">×</button>
+            </header>
+            <p>
+              {deleteTarget.type === "note"
+                ? `将删除《${deleteTarget.title}》，相关评论、消息和短期记忆事件也会一并清理。`
+                : `将删除 ${deleteTarget.comment.authorName} 在《${deleteTarget.noteTitle}》下的评论，相关短期记忆事件也会一并清理。`}
+            </p>
+            {deleteTarget.type === "comment" ? (
+              <blockquote>{deleteTarget.comment.text}</blockquote>
+            ) : null}
+            <div className="xhs-confirm-actions">
+              <button type="button" onClick={() => setDeleteTarget(null)}>取消</button>
+              <button type="button" className="xhs-confirm-delete-btn" onClick={handleConfirmDelete}>确认删除</button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
+      {pendingFeedAction ? (
+        <div className="xhs-modal-backdrop" onClick={() => setPendingFeedAction(null)}>
+          <section className="xhs-confirm-sheet" onClick={event => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={pendingFeedAction === "refresh" ? "确认刷新" : "确认清空内容流"}>
+            <header>
+              <strong>{pendingFeedAction === "refresh" ? "新增一批小红书内容？" : "清空首页、附近和视频内容？"}</strong>
+              <button type="button" className="xhs-sheet-close-btn" onClick={() => setPendingFeedAction(null)} aria-label="关闭">×</button>
+            </header>
+            <p>
+              {pendingFeedAction === "refresh"
+                ? "将生成一批新的首页与视频内容，已有内容会保留，旧内容不会回传给本次生成链路。"
+                : "将清空首页推荐、附近和视频页当前可见内容；消息、私信、用户主页和互动记录会保留。"}
+            </p>
+            <div className="xhs-confirm-actions">
+              <button type="button" onClick={() => setPendingFeedAction(null)}>取消</button>
+              <button
+                type="button"
+                className={pendingFeedAction === "clear" ? "xhs-confirm-delete-btn" : "xhs-confirm-primary-btn"}
+                onClick={() => void handleConfirmFeedAction()}
+              >
+                {pendingFeedAction === "refresh" ? "确认新增" : "确认清空"}
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+    </section>
+  );
+}
