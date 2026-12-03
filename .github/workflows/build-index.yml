@@ -1,0 +1,61 @@
+name: Build index
+on:
+  push:
+    branches: [main]
+    # 送花只改 _flowers.json，跟索引无关。这里就把它挡在门外，连运行都不创建：
+    # 光靠下面 job 的 if 跳过是不够的——跳过也得先进 concurrency 组，
+    # 进组就会取消正在跑的真构建（见下）。
+    paths-ignore: ["_flowers.json"]
+  workflow_dispatch:
+# App 的一次「编辑」会连发好几个提交（删旧文件、传新文件、说明、署名），
+# 每个提交各触发一次运行。不收敛的话它们会同时构建、竞争推送——只有一个
+# 推得上去，其余非快进失败；抢赢的还未必是最新提交，索引就停在旧状态。
+# 收敛成同组：新运行进来就取消还在跑的旧运行，永远只留最新一趟。
+#
+# 但 concurrency 是运行级的，job 的 if 是 job 级的：GitHub 先按组取消，
+# 再判断 if。所以一个什么都不做的运行照样能取消掉真构建，自己再跳过，
+# 结果没人重建索引。要跳过的运行必须拿到各自独立的组名，别碰 build-index。
+concurrency:
+  group: "build-index${{ (endsWith(github.event.head_commit.message, '[skip-index]') || github.actor == 'github-actions[bot]') && format('-noop-{0}', github.run_id) || '' }}"
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # 机器人自己的提交只改 _index.json，跳过避免死循环；
+    # 送花只改 _flowers.json（提交带 [skip-index]），也不用重建索引。
+    # 用 endsWith 而不是 contains：标记是送花提交标题的结尾，而送花提交没有正文。
+    # contains 会连正文里顺嘴提到这个标记的普通提交一起跳过——本仓库真栽过一次，
+    # 那种漏掉是不报错的，索引就悄悄停在旧状态。
+    if: github.actor != 'github-actions[bot]' && !endsWith(github.event.head_commit.message, '[skip-index]')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main # 永远按分支最新构建，不按触发那一刻的提交——连发提交时后者可能是旧树
+          fetch-depth: 0 # 完整历史才能取到每条资源的真实更新时间
+      - name: Build _index.json
+        run: node scripts/build-index.mjs
+      - name: Commit
+        # 构建期间可能又进了新提交（送花的 [skip-index] 提交不触发新运行，
+        # 不能指望别的运行兜底）：推失败就 rebase 重试；万一 _index.json
+        # 本身冲突（有人手改了它），丢弃本地、按远端最新重建一次再推。
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add _index.json
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: rebuild _index.json"
+          for i in 1 2 3; do
+            git push && exit 0
+            if ! git pull --rebase origin main; then
+              git rebase --abort || true
+              git reset --hard origin/main
+              node scripts/build-index.mjs
+              git add _index.json
+              git diff --cached --quiet && exit 0
+              git commit -m "chore: rebuild _index.json"
+            fi
+            sleep 2
+          done
+          git push
