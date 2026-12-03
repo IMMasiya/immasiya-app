@@ -1,0 +1,16 @@
+模块：小红书（xiaohongshu）
+是什么：小手机内置的仿小红书应用：角色发笔记、刷信息流、评论互动，笔记内容会投影进角色的短期记忆。
+为何封存：用户不需要这个常驻应用（用户 2026-12-03/04 拍板移出）。
+封存日期：2026-12-04
+状态：主包已移除（桌面注册条目、装配引用与界面组件已删）；待模块包加载器完成后可按需装回。
+注意一：lib/xiaohongshu-* 五个底层文件被在用功能引用——聊天短期记忆组装（lib/short-term-assembler.ts 用 xiaohongshu-memory）、媒体维护（lib/media-maintenance.ts）、存储空间统计（lib/storage-space.ts）、调试面板（components/debug-prompt-panel.tsx），主包内暂留；本条目内的是完整封存副本。
+注意二：「查手机」里内嵌的小红书页面（components/checkphone/checkphone-xiaohongshu-page.tsx）是查手机自己的快照渲染，不属于本模块，未封存、未移除。
+注意三：public/xiaohongshu/avatars/ 下的头像图片（二进制，约 512KB）未入仓，仍留在工程仓库内。
+
+封存文件（仓库内文件名 → 原工程路径）：
+- components__xiaohongshu__xiaohongshu-app.tsx → components/xiaohongshu/xiaohongshu-app.tsx
+- lib__xiaohongshu-character-profile.ts → lib/xiaohongshu-character-profile.ts
+- lib__xiaohongshu-engine.ts → lib/xiaohongshu-engine.ts
+- lib__xiaohongshu-memory.ts → lib/xiaohongshu-memory.ts
+- lib__xiaohongshu-storage.ts → lib/xiaohongshu-storage.ts
+- lib__xiaohongshu-types.ts → lib/xiaohongshu-types.ts
