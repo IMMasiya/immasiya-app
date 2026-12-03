@@ -1,7 +1,7 @@
 {
   "schema": "ai_phone_share_index",
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03T16:45:51.000Z",
+  "generatedAt": "2026-12-03T16:51:24.070Z",
   "folders": [
     {
       "name": "模块",
@@ -23,14 +23,15 @@
         "资源/模块/iOS现实桥/lib__reality-bridge__engine.ts",
         "资源/模块/iOS现实桥/lib__reality-bridge__storage.ts",
         "资源/模块/iOS现实桥/lib__reality-bridge__types.ts",
-        "资源/模块/iOS现实桥/manifest.json"
+        "资源/模块/iOS现实桥/manifest.json",
+        "资源/模块/iOS现实桥/现实桥控制台.zip"
       ],
       "images": [],
       "description": "模块：iOS现实桥（realitybridge）\n是什么：连接 iOS 快捷指令的桥：在小手机里维护桥的设置、收件箱与规则，把 iOS 侧（快捷指令、日历、健康等）事件拉进来供角色感知和调用，含后台轮询调度器。\n为何封存：用户用的是 Android，没有 iOS 设备与快捷指令环境，不需要常驻主包（用户 2026-12-03/04 拍板移出）。\n封存日期：2026-12-04\n状态：主包已移除（桌面注册条目、装配引用、界面组件与调度器已删）；待模块包加载器完成后可按需装回。\n注意：lib/reality-bridge/ 三个底层文件是共用基础设施——离线推送（lib/push-outbox-client.ts、lib/push-bridge-sync.ts）、角色工具执行器（lib/tool-executor.ts）、自定义应用宿主（lib/custom-app-host-api.ts）等在用功能仍在引用，主包内暂留；本条目内的是完整封存副本。\n\n封存文件（仓库内文件名 → 原工程路径）：\n- components__reality-bridge-app.tsx → components/reality-bridge-app.tsx\n- components__reality-bridge-scheduler.tsx → components/reality-bridge-sche",
       "author": "",
       "avatar": "",
       "ownerHash": "",
-      "updatedAt": "2026-12-03T16:45:51.000Z"
+      "updatedAt": "2026-12-04T00:51:08+08:00"
     },
     {
       "folder": "模块",
@@ -48,7 +49,7 @@
       "author": "",
       "avatar": "",
       "ownerHash": "",
-      "updatedAt": "2026-12-03T16:45:51.000Z"
+      "updatedAt": "2026-12-04T00:45:38+08:00"
     },
     {
       "folder": "模块",
@@ -62,7 +63,7 @@
       "author": "",
       "avatar": "",
       "ownerHash": "",
-      "updatedAt": "2026-12-03T15:35:54.000Z"
+      "updatedAt": "2026-12-03T23:35:01+08:00"
     },
     {
       "folder": "模块",
@@ -78,14 +79,15 @@
         "资源/模块/小红书/lib__xiaohongshu-memory.ts",
         "资源/模块/小红书/lib__xiaohongshu-storage.ts",
         "资源/模块/小红书/lib__xiaohongshu-types.ts",
-        "资源/模块/小红书/小红书.html"
+        "资源/模块/小红书/小红书.html",
+        "资源/模块/小红书/小红书.zip"
       ],
       "images": [],
       "description": "模块：小红书（xiaohongshu）\n是什么：小手机内置的仿小红书应用：角色发笔记、刷信息流、评论互动，笔记内容会投影进角色的短期记忆。\n为何封存：用户不需要这个常驻应用（用户 2026-12-03/04 拍板移出）。\n封存日期：2026-12-04\n状态：主包已移除（桌面注册条目、装配引用与界面组件已删）；待模块包加载器完成后可按需装回。\n注意一：lib/xiaohongshu-* 五个底层文件被在用功能引用——聊天短期记忆组装（lib/short-term-assembler.ts 用 xiaohongshu-memory）、媒体维护（lib/media-maintenance.ts）、存储空间统计（lib/storage-space.ts）、调试面板（components/debug-prompt-panel.tsx），主包内暂留；本条目内的是完整封存副本。\n注意二：「查手机」里内嵌的小红书页面（components/checkphone/checkphone-xiaohongshu-page.tsx）是查手机自己的快照渲染，不属于本模块，未封存、未移除。\n注意三：public/xiaohongshu/avatars/ 下的头像图片（二进制，约 512KB）未入仓，仍留在工程仓库内。\n\n封存文件（仓库内文件名 → 原工程路径）：\n- components__xiaohong",
       "author": "",
       "avatar": "",
       "ownerHash": "",
-      "updatedAt": "2026-12-03T16:45:51.000Z"
+      "updatedAt": "2026-12-04T00:51:08+08:00"
     }
   ]
 }
