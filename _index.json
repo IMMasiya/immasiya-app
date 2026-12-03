@@ -1,29 +1,87 @@
 {
   "schema": "ai_phone_share_index",
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03T15:35:54.000Z",
+  "generatedAt": "2026-12-03T16:27:50.000Z",
   "folders": [
     {
       "name": "模块",
-      "count": 1
+      "count": 4
     }
   ],
   "entries": [
+    {
+      "folder": "模块",
+      "name": "iOS现实桥",
+      "dirName": "iOS现实桥",
+      "type": "dir",
+      "path": "资源/模块/iOS现实桥",
+      "files": [
+        "资源/模块/iOS现实桥/components__reality-bridge-app.tsx",
+        "资源/模块/iOS现实桥/components__reality-bridge-scheduler.tsx",
+        "资源/模块/iOS现实桥/lib__reality-bridge__engine.ts",
+        "资源/模块/iOS现实桥/lib__reality-bridge__storage.ts",
+        "资源/模块/iOS现实桥/lib__reality-bridge__types.ts"
+      ],
+      "images": [],
+      "description": "模块：iOS现实桥（realitybridge）\n是什么：连接 iOS 快捷指令的桥：在小手机里维护桥的设置、收件箱与规则，把 iOS 侧（快捷指令、日历、健康等）事件拉进来供角色感知和调用，含后台轮询调度器。\n为何封存：用户用的是 Android，没有 iOS 设备与快捷指令环境，不需要常驻主包（用户 2026-12-03/04 拍板移出）。\n封存日期：2026-12-04\n状态：主包已移除（桌面注册条目、装配引用、界面组件与调度器已删）；待模块包加载器完成后可按需装回。\n注意：lib/reality-bridge/ 三个底层文件是共用基础设施——离线推送（lib/push-outbox-client.ts、lib/push-bridge-sync.ts）、角色工具执行器（lib/tool-executor.ts）、自定义应用宿主（lib/custom-app-host-api.ts）等在用功能仍在引用，主包内暂留；本条目内的是完整封存副本。\n\n封存文件（仓库内文件名 → 原工程路径）：\n- components__reality-bridge-app.tsx → components/reality-bridge-app.tsx\n- components__reality-bridge-scheduler.tsx → components/reality-bridge-sche",
+      "author": "",
+      "avatar": "",
+      "ownerHash": "",
+      "updatedAt": "2026-12-03T16:27:50.000Z"
+    },
+    {
+      "folder": "模块",
+      "name": "互动设备",
+      "dirName": "互动设备",
+      "type": "dir",
+      "path": "资源/模块/互动设备",
+      "files": [
+        "资源/模块/互动设备/components__toy__toy-device-app.tsx",
+        "资源/模块/互动设备/components__toy__toy-float.tsx",
+        "资源/模块/互动设备/lib__toy-ble.ts"
+      ],
+      "images": [],
+      "description": "模块：互动设备（toydevice）\n是什么：通过蓝牙（BLE）连接实体互动设备的控制界面，含桌面悬浮控制球；聊天引擎在角色开启设备控制时，可借 lib/toy-ble 的控制器下发指令。\n为何封存：用户没有对应的实体小玩具，不需要常驻主包（用户 2026-12-03/04 拍板移出）。\n封存日期：2026-12-04\n状态：主包已移除（桌面注册条目、装配引用与界面组件已删）；待模块包加载器完成后可按需装回。\n注意：lib/toy-ble.ts 被聊天引擎（lib/chat-engine.ts）与追问服务（lib/follow-up-service.ts）引用，主包内暂留一份在用副本；本条目内的是完整封存副本。\n\n封存文件（仓库内文件名 → 原工程路径）：\n- components__toy__toy-device-app.tsx → components/toy/toy-device-app.tsx\n- components__toy__toy-float.tsx → components/toy/toy-float.tsx\n- lib__toy-ble.ts → lib/toy-ble.ts",
+      "author": "",
+      "avatar": "",
+      "ownerHash": "",
+      "updatedAt": "2026-12-03T16:27:50.000Z"
+    },
     {
       "folder": "模块",
       "name": "仓库说明",
       "dirName": "仓库说明",
       "type": "dir",
       "path": "资源/模块/仓库说明",
-      "files": [
-        "资源/模块/仓库说明/说明.txt"
-      ],
+      "files": [],
       "images": [],
       "description": "这是我自己仓库的第一条资源，用来验证集市能正确读取本仓库。\n以后从小手机主包拆出的模块包会陆续上架到这里，按需下载。",
       "author": "",
       "avatar": "",
       "ownerHash": "",
       "updatedAt": "2026-12-03T15:35:54.000Z"
+    },
+    {
+      "folder": "模块",
+      "name": "小红书",
+      "dirName": "小红书",
+      "type": "dir",
+      "path": "资源/模块/小红书",
+      "files": [
+        "资源/模块/小红书/components__xiaohongshu__xiaohongshu-app.tsx.part1",
+        "资源/模块/小红书/components__xiaohongshu__xiaohongshu-app.tsx.part2",
+        "资源/模块/小红书/lib__xiaohongshu-character-profile.ts",
+        "资源/模块/小红书/lib__xiaohongshu-engine.ts",
+        "资源/模块/小红书/lib__xiaohongshu-memory.ts",
+        "资源/模块/小红书/lib__xiaohongshu-storage.ts",
+        "资源/模块/小红书/lib__xiaohongshu-types.ts"
+      ],
+      "images": [],
+      "description": "模块：小红书（xiaohongshu）\n是什么：小手机内置的仿小红书应用：角色发笔记、刷信息流、评论互动，笔记内容会投影进角色的短期记忆。\n为何封存：用户不需要这个常驻应用（用户 2026-12-03/04 拍板移出）。\n封存日期：2026-12-04\n状态：主包已移除（桌面注册条目、装配引用与界面组件已删）；待模块包加载器完成后可按需装回。\n注意一：lib/xiaohongshu-* 五个底层文件被在用功能引用——聊天短期记忆组装（lib/short-term-assembler.ts 用 xiaohongshu-memory）、媒体维护（lib/media-maintenance.ts）、存储空间统计（lib/storage-space.ts）、调试面板（components/debug-prompt-panel.tsx），主包内暂留；本条目内的是完整封存副本。\n注意二：「查手机」里内嵌的小红书页面（components/checkphone/checkphone-xiaohongshu-page.tsx）是查手机自己的快照渲染，不属于本模块，未封存、未移除。\n注意三：public/xiaohongshu/avatars/ 下的头像图片（二进制，约 512KB）未入仓，仍留在工程仓库内。\n\n封存文件（仓库内文件名 → 原工程路径）：\n- components__xiaohong",
+      "author": "",
+      "avatar": "",
+      "ownerHash": "",
+      "updatedAt": "2026-12-03T16:27:50.000Z"
     }
   ]
 }
