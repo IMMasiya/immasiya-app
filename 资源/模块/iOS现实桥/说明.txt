@@ -11,3 +11,8 @@
 - lib__reality-bridge__engine.ts → lib/reality-bridge/engine.ts
 - lib__reality-bridge__storage.ts → lib/reality-bridge/storage.ts
 - lib__reality-bridge__types.ts → lib/reality-bridge/types.ts
+
+应用包（2026-12-04 新增，未压缩的源文件三件套）：
+- manifest.json + index.html + icon.svg = 「现实桥控制台」自定义应用包（zip 格式）的全部内容：查看手机状态快照、向 iPhone 回传信号、触发已登记的快捷动作、记录收到的现实信号。已在本地按宿主载入代码同等规则验包通过。
+- 为什么是散件而不是 zip：当前 GitHub 连接通道只能传文本，传不了二进制 zip（实测 zip 会被存成 base64 文本而损坏）。在电脑上把这三个文件压成 zip（文件放在压缩包根目录、不要带文件夹），传回本目录或拷到手机，即可在应用市场「本地导入」安装，或在集市里把该 zip 导入为「应用」。
+- 降级项：控制台没有管道配置与联动规则编辑界面（配置仍保存在宿主现实桥基础设施里）；管道从未配置过时，应用内会如实提示未配置，相关功能不可用。
