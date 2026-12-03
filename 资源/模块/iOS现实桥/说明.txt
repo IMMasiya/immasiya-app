@@ -1,0 +1,13 @@
+模块：iOS现实桥（realitybridge）
+是什么：连接 iOS 快捷指令的桥：在小手机里维护桥的设置、收件箱与规则，把 iOS 侧（快捷指令、日历、健康等）事件拉进来供角色感知和调用，含后台轮询调度器。
+为何封存：用户用的是 Android，没有 iOS 设备与快捷指令环境，不需要常驻主包（用户 2026-12-03/04 拍板移出）。
+封存日期：2026-12-04
+状态：主包已移除（桌面注册条目、装配引用、界面组件与调度器已删）；待模块包加载器完成后可按需装回。
+注意：lib/reality-bridge/ 三个底层文件是共用基础设施——离线推送（lib/push-outbox-client.ts、lib/push-bridge-sync.ts）、角色工具执行器（lib/tool-executor.ts）、自定义应用宿主（lib/custom-app-host-api.ts）等在用功能仍在引用，主包内暂留；本条目内的是完整封存副本。
+
+封存文件（仓库内文件名 → 原工程路径）：
+- components__reality-bridge-app.tsx → components/reality-bridge-app.tsx
+- components__reality-bridge-scheduler.tsx → components/reality-bridge-scheduler.tsx
+- lib__reality-bridge__engine.ts → lib/reality-bridge/engine.ts
+- lib__reality-bridge__storage.ts → lib/reality-bridge/storage.ts
+- lib__reality-bridge__types.ts → lib/reality-bridge/types.ts
